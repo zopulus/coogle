@@ -5,11 +5,12 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.zip.CRC32;
 
 /** Adapts one verified model without editing the input or persisted data. */
-public final class SignalModelAdapter {
+final class SignalModelAdapter {
     private static byte[] cachedOriginal;
     private static byte[] cachedAdapted;
     private static final String HASH = "8554a20caff43eb07c93b1162a1c06ee2a9152ef5e86dc39ebd15450e59c71f5";
@@ -28,18 +29,14 @@ public final class SignalModelAdapter {
         return offset == 0 ? 0 : table + offset;
     }
 
-    public static synchronized byte[] adapt(byte[] original) throws Exception {
+    static synchronized byte[] adapt(byte[] original) throws Exception {
         // Compare the entire content: length or object identity cannot validate a model.
         if (cachedOriginal != null && Arrays.equals(cachedOriginal, original)) {
             return cachedAdapted.clone();
         }
         original = original.clone();
-        StringBuilder hash = new StringBuilder();
-        for (byte value : MessageDigest.getInstance("SHA-256").digest(original)) {
-            hash.append(Character.forDigit((value & 255) >>> 4, 16));
-            hash.append(Character.forDigit(value & 15, 16));
-        }
-        if (!HASH.contentEquals(hash)) throw new IllegalArgumentException("Unrecognized model");
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(original));
+        if (!HASH.equals(hash)) throw new IllegalArgumentException("Unrecognized model");
         ByteBuffer input = ByteBuffer.wrap(original).order(ByteOrder.LITTLE_ENDIAN);
         byte[] copy = Arrays.copyOf(original, original.length + 1024);
         ByteBuffer output = ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN);

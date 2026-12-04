@@ -15,15 +15,15 @@ final class SearchBarFeatureHook {
             if (getFeatures.getReturnType() != ArrayMap.class) {
                 throw new NoSuchMethodException("SystemConfig feature map signature changed");
             }
+            FeatureInfo qsb = new FeatureInfo();
+            qsb.name = QSB;
             hooks.install(getFeatures, chain -> {
                 Object original = chain.proceed();
                 if (!(original instanceof ArrayMap<?, ?> features) || features.containsKey(QSB)) return original;
                 @SuppressWarnings("unchecked")
-                var result = new ArrayMap<>((ArrayMap<String, FeatureInfo>) features);
-                FeatureInfo qsb = new FeatureInfo();
-                qsb.name = QSB;
-                result.put(QSB, qsb);
-                return result;
+                var mutable = (ArrayMap<String, FeatureInfo>) features;
+                mutable.put(QSB, qsb);
+                return mutable;
             });
             hooks.info("SEARCH_BAR system feature installed");
         } catch (Throwable failure) {

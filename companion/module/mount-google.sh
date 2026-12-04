@@ -1,15 +1,26 @@
 #!/system/bin/sh
-# Reconcile the Google directory before the selected metamodule mounts it.
+# Reconcile systemized priv-app directories before the selected metamodule mounts them.
+prepare_privapp_dir() {
+    app_dir=$1; nomount_active=$2
+    [ -d "$app_dir" ] || return 1
+    if [ "$nomount_active" = 1 ]; then
+        rm -f "$app_dir/.replace"
+    else
+        : > "$app_dir/.replace"
+    fi
+}
 prepare_google_mount() {
-    local google_dir="$1/system/priv-app/GoogleQuickSearchBox" backend
+    local google_dir="$1/system/priv-app/GoogleQuickSearchBox" auto_dir="$1/system/priv-app/AndroidAuto" backend nomount_active=0
     [ -d "$google_dir" ] || return 1
     backend=$(readlink -f /data/adb/metamodule 2>/dev/null)
     # NoMount can load its driver later in metamount.sh; version probing is too early here.
     if [ -f "$backend/module.prop" ] && grep -q '^id=nomount$' "$backend/module.prop" &&
        [ ! -f "$backend/disable" ] && [ ! -f "$backend/remove" ] &&
        [ ! -f /data/adb/nomount/disable ]; then
-        rm -f "$google_dir/.replace"
-    else
-        : > "$google_dir/.replace"
+        nomount_active=1
+    fi
+    prepare_privapp_dir "$google_dir" "$nomount_active" || return 1
+    if [ -d "$auto_dir" ]; then
+        prepare_privapp_dir "$auto_dir" "$nomount_active" || return 1
     fi
 }

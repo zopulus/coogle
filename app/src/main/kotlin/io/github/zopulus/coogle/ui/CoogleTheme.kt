@@ -2,6 +2,7 @@
 package io.github.zopulus.coogle.ui
 
 import android.app.Activity
+import android.view.WindowInsetsController
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
@@ -13,7 +14,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.view.WindowInsetsControllerCompat
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
@@ -26,10 +26,9 @@ fun CoogleTheme(style: UiStyle, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     LaunchedEffect(dark) {
         val activity = context as? Activity ?: return@LaunchedEffect
-        WindowInsetsControllerCompat(activity.window, activity.window.decorView).apply {
-            isAppearanceLightStatusBars = !dark
-            isAppearanceLightNavigationBars = !dark
-        }
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        activity.window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)
     }
     CompositionLocalProvider(LocalUiStyle provides style) {
         if (style == UiStyle.COUI) {

@@ -1,9 +1,21 @@
-param([string]$Jdk = $env:JAVA_HOME)
+param([string]$Jdk = $env:JAVA_HOME, [string]$Python)
 $ErrorActionPreference = 'Stop'
 if ($Jdk) { $env:JAVA_HOME = $Jdk }
 Push-Location $PSScriptRoot
 try {
+    if (-not $env:ANDROID_HOME -and (Test-Path -LiteralPath local.properties)) {
+        $env:ANDROID_HOME = (ConvertFrom-StringData (Get-Content -Raw local.properties)).'sdk.dir'
+    }
+    if (-not $env:JAVA_HOME) { $env:JAVA_HOME = Split-Path (Split-Path (Get-Command java).Source) }
+    if (-not $Python) {
+        $Python = if (Get-Command uv -ErrorAction SilentlyContinue) { uv python find --offline 3 } else { 'python' }
+        if (-not $Python) { $Python = 'python' }
+    }
+    & $Python -B companion/build_combined.py --embed
+    if ($LASTEXITCODE -ne 0) { throw 'Companion build failed' }
     & ./gradlew.bat :app:assembleRelease --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed' }
+    & $Python -B companion/build_combined.py --verify-apk app/build/outputs/apk/release/app-release.apk
+    if ($LASTEXITCODE -ne 0) { throw 'Packaged companion verification failed' }
 } finally { Pop-Location }
 Write-Output (Join-Path $PSScriptRoot 'app/build/outputs/apk/release/app-release.apk')

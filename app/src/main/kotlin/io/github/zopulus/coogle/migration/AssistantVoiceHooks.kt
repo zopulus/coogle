@@ -12,7 +12,6 @@ import android.os.Looper
 import android.provider.Settings
 import java.util.concurrent.ConcurrentHashMap
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import io.github.zopulus.coogle.migration.AssistantRuntime.SECURE_ASSISTANT
 import io.github.zopulus.coogle.migration.AssistantRuntime.SECURE_VOICE_INTERACTION_SERVICE
@@ -51,19 +50,15 @@ internal object AssistantVoiceHooks {
         val key = "$packageName:voice-interaction-service-repair:${cls.name}"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                cls,
-                "systemRunning",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        voiceInteractionManagerStub = param.thisObject
-                        val context = systemContext ?: findContext(param.thisObject) ?: return
-                        val userId = resolveCurrentUserId()
-                        reconcileAssistantRoleState(context, userId)
-                        scheduleAssistantRoleReconciliation(context, userId)
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(cls, "systemRunning") { chain ->
+                val result = chain.proceed()
+                voiceInteractionManagerStub = chain.thisObject
+                val context = systemContext ?: findContext(chain.thisObject) ?: return@hookAllInterceptors result
+                val userId = resolveCurrentUserId()
+                reconcileAssistantRoleState(context, userId)
+                scheduleAssistantRoleReconciliation(context, userId)
+                result
+            }
             log("Hooked C17 voice-interaction service restoration")
         }.onFailure {
             installedHooks.remove(key)
@@ -79,19 +74,14 @@ internal object AssistantVoiceHooks {
         val unlockKey = "$packageName:voice-interaction-service-user-unlock"
         if (!installedHooks.add(unlockKey)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                serviceClass,
-                "onUserUnlocking",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val context = systemContext ?: findContext(param.thisObject) ?: return
-                        val userId = extractUserId(param.args.firstOrNull())
-                            ?: resolveCurrentUserId()
-                        reconcileAssistantRoleState(context, userId)
-                        scheduleAssistantRoleReconciliation(context, userId)
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(serviceClass, "onUserUnlocking") { chain ->
+                val result = chain.proceed()
+                val context = systemContext ?: findContext(chain.thisObject) ?: return@hookAllInterceptors result
+                val userId = extractUserId(chain.args.firstOrNull()) ?: resolveCurrentUserId()
+                reconcileAssistantRoleState(context, userId)
+                scheduleAssistantRoleReconciliation(context, userId)
+                result
+            }
         }.onFailure {
             installedHooks.remove(unlockKey)
             log("Failed to restore the voice-interaction service after user unlock", it)
@@ -107,20 +97,18 @@ internal object AssistantVoiceHooks {
         val roleKey = "$packageName:assistant-role-reconciliation"
         if (!installedHooks.add(roleKey)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                roleObserverClass,
-                "onRoleHoldersChanged",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.args.firstOrNull() != ASSISTANT_ROLE) return
-                        val context = systemContext ?: findContext(param.thisObject) ?: return
-                        val userId = extractUserId(param.args.getOrNull(1))
-                            ?: resolveCurrentUserId()
+            XposedBridge.hookAllInterceptors(roleObserverClass, "onRoleHoldersChanged") { chain ->
+                val result = chain.proceed()
+                if (chain.args.firstOrNull() == ASSISTANT_ROLE) {
+                    val context = systemContext ?: findContext(chain.thisObject)
+                    if (context != null) {
+                        val userId = extractUserId(chain.args.getOrNull(1)) ?: resolveCurrentUserId()
                         reconcileAssistantRoleState(context, userId)
                         scheduleAssistantRoleReconciliation(context, userId)
                     }
-                },
-            )
+                }
+                result
+            }
             log("Hooked the C17 Assistant Role state reconciliation")
         }.onFailure {
             installedHooks.remove(roleKey)
@@ -141,45 +129,44 @@ internal object AssistantVoiceHooks {
                 }
                 check(showMethods.isNotEmpty()) { "Native assistant show method not found" }
                 showMethods.forEach { method ->
-                    XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            val stub = param.thisObject ?: return
-                            NativeAssistantSessionRecovery.prepare(stub, method, param.args)
+                    XposedBridge.hookInterceptor(method) { chain ->
+                        val stub = chain.thisObject ?: return@hookInterceptor chain.proceed()
+                        val args = chain.args.toTypedArray()
+                        NativeAssistantSessionRecovery.prepare(stub, method, args)
+                        val callback = args.getOrNull(3)
+                        try {
+                            val result = if (callback !== chain.getArg(3)) chain.proceed(args) else chain.proceed()
+                            NativeAssistantSessionRecovery.finishRequest(callback, result == true, null)
+                            result
+                        } catch (error: Throwable) {
+                            NativeAssistantSessionRecovery.finishRequest(callback, false, error)
+                            throw error
                         }
-
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            NativeAssistantSessionRecovery.finishRequest(
-                                param.args.getOrNull(3),
-                                param.result == true,
-                                param.throwable,
-                            )
-                        }
-                    })
+                    }
                 }
                 val implClass = XposedHelpers.findClass(
                     "com.android.server.voiceinteraction.VoiceInteractionManagerServiceImpl",
                     classLoader,
                 )
-                XposedBridge.hookAllMethods(implClass, "showSessionLocked", object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val impl = param.thisObject ?: return
-                        NativeAssistantSessionRecovery.prepareCornerSession(
-                            impl,
-                            param.args.firstOrNull() as? Bundle,
-                        )
+                XposedBridge.hookAllInterceptors(implClass, "showSessionLocked") { chain ->
+                    chain.thisObject?.let { impl ->
+                        runCatching {
+                            NativeAssistantSessionRecovery.prepareCornerSession(impl, chain.args.firstOrNull() as? Bundle)
+                        }.onFailure { log("Failed to prepare corner assistant session", it) }
                     }
-                })
+                    chain.proceed()
+                }
                 listOf("hideCurrentSession", "hideSessionFromSession", "finish").forEach { name ->
-                    XposedBridge.hookAllMethods(cls, name, object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (name == "hideCurrentSession") {
-                                NativeAssistantSessionRecovery.cancel()
-                            } else {
-                                val stub = param.thisObject ?: return
-                                NativeAssistantSessionRecovery.cancelSession(stub, param.args.firstOrNull())
+                    XposedBridge.hookAllInterceptors(cls, name) { chain ->
+                        if (name == "hideCurrentSession") {
+                            NativeAssistantSessionRecovery.cancel()
+                        } else {
+                            chain.thisObject?.let { stub ->
+                                NativeAssistantSessionRecovery.cancelSession(stub, chain.args.firstOrNull())
                             }
                         }
-                    })
+                        chain.proceed()
+                    }
                 }
                 log("Hooked native Google assistant session timeout recovery")
             }
@@ -188,21 +175,33 @@ internal object AssistantVoiceHooks {
             log("Failed to hook native assistant session recovery", it)
         }
     }
+    private class RoleReflection {
+        val userHandleClass: Class<*> = Class.forName("android.os.UserHandle")
+        val userHandleOf = userHandleClass.getMethod("of", Integer.TYPE)
+        val createContextAsUser = Context::class.java.getMethod("createContextAsUser", userHandleClass, Integer.TYPE)
+        val getRoleHoldersAsUser = RoleManager::class.java.getMethod("getRoleHoldersAsUser", String::class.java, userHandleClass)
+        val voiceInfoClass: Class<*> = Class.forName("android.service.voice.VoiceInteractionServiceInfo")
+        val voiceInfoConstructor = voiceInfoClass.getConstructor(
+            android.content.pm.PackageManager::class.java,
+            android.content.pm.ServiceInfo::class.java,
+        )
+        val supportsAssist = voiceInfoClass.getMethod("getSupportsAssist")
+        val recognitionService = voiceInfoClass.getMethod("getRecognitionService")
+    }
+    private val roleReflection by lazy { RoleReflection() }
+
     private fun reconcileAssistantRoleState(context: Context, userId: Int): Boolean {
         val token = Binder.clearCallingIdentity()
         return runCatching {
-            val userHandleClass = Class.forName("android.os.UserHandle")
-            val user = userHandleClass.getMethod("of", Integer.TYPE).invoke(null, userId)
-            val userContext = Context::class.java
-                .getMethod("createContextAsUser", userHandleClass, Integer.TYPE)
-                .invoke(context, user, 0) as Context
+            val ref = roleReflection
+            val user = ref.userHandleOf.invoke(null, userId)
+            val userContext = ref.createContextAsUser.invoke(context, user, 0) as Context
             val roleManager = context.getSystemService(RoleManager::class.java)
                 ?: return@runCatching false
             if (!roleManager.isRoleAvailable(ASSISTANT_ROLE)) return@runCatching false
 
             @Suppress("UNCHECKED_CAST")
-            val holders = roleManager.javaClass
-                .getMethod("getRoleHoldersAsUser", String::class.java, userHandleClass)
+            val holders = ref.getRoleHoldersAsUser
                 .invoke(roleManager, ASSISTANT_ROLE, user) as? List<String>
                 ?: emptyList()
             val target = if (holders.isEmpty()) {
@@ -296,17 +295,11 @@ internal object AssistantVoiceHooks {
         serviceInfo: android.content.pm.ServiceInfo,
     ): VoiceInteractionCapability? {
         return runCatching {
-            val infoClass = Class.forName("android.service.voice.VoiceInteractionServiceInfo")
-            val info = infoClass
-                .getConstructor(
-                    android.content.pm.PackageManager::class.java,
-                    android.content.pm.ServiceInfo::class.java,
-                )
-                .newInstance(packageManager, serviceInfo)
+            val ref = roleReflection
+            val info = ref.voiceInfoConstructor.newInstance(packageManager, serviceInfo)
             VoiceInteractionCapability(
-                supportsAssist = infoClass.getMethod("getSupportsAssist").invoke(info) == true,
-                hasRecognitionService =
-                    infoClass.getMethod("getRecognitionService").invoke(info) != null,
+                supportsAssist = ref.supportsAssist.invoke(info) == true,
+                hasRecognitionService = ref.recognitionService.invoke(info) != null,
             )
         }.onFailure {
             log("Failed to inspect ${serviceInfo.packageName}/${serviceInfo.name}", it)
@@ -322,7 +315,11 @@ internal object AssistantVoiceHooks {
                 return@post
             }
             runCatching {
-                XposedHelpers.callMethod(stub, "switchImplementationIfNeeded", true)
+                XposedHelpers.findMethodExact(
+                    stub.javaClass,
+                    "switchImplementationIfNeeded",
+                    arrayOf(Boolean::class.javaPrimitiveType!!),
+                ).invoke(stub, true)
                 log("Refreshed the live C17 Assistant Role binding for user $userId")
             }.onFailure {
                 log("Failed to refresh the live C17 Assistant Role binding for user $userId", it)

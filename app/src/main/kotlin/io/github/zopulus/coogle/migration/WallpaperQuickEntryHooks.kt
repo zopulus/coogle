@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.res.Resources
 import android.provider.Settings
 import dalvik.system.BaseDexClassLoader
-import io.github.zopulus.coogle.migration.compat.ModernHookRegistry
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook
+import io.github.libxposed.api.XposedInterface
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Adds the existing clock plugin models to its native editor callback. */
 internal object WallpaperQuickEntryHooks {
@@ -18,15 +21,20 @@ internal object WallpaperQuickEntryHooks {
 
     fun install(loader: ClassLoader) {
         if (ModernReflect.findClassIfExists("d1.c", loader) != null && bind(loader)) return
+        val loaderHandles = CopyOnWriteArrayList<XposedInterface.HookHandle>()
         BaseDexClassLoader::class.java.declaredConstructors.forEach { constructor ->
-            ModernHookRegistry.installCompat("quick-entry:plugin-loader:$constructor", constructor,
-                object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.args.none { it is String && it.contains("KeyguardClockBase") }) return
-                        val pluginLoader = param.thisObject as? ClassLoader ?: return
-                        if (bind(pluginLoader)) ModernHookRegistry.unhookPrefix("quick-entry:plugin-loader:")
+            loaderHandles += ModernHookBridge.hookInterceptor(constructor) { chain ->
+                val result = chain.proceed()
+                if (chain.args.any { it is String && it.contains("KeyguardClockBase") }) {
+                    (chain.thisObject as? ClassLoader)?.let { pluginLoader ->
+                        if (bind(pluginLoader)) {
+                            loaderHandles.forEach { handle -> runCatching { handle.unhook() } }
+                            loaderHandles.clear()
+                        }
                     }
-                })
+                }
+                result
+            }
         }
     }
 
@@ -42,28 +50,29 @@ internal object WallpaperQuickEntryHooks {
                 Int::class.javaPrimitiveType, String::class.java, String::class.java, String::class.java,
                 Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
             val key = ModernReflect.findField(model, "a")
+            val hostContextField = ModernReflect.findField(manager, "a")
             val pluginContextField = ModernReflect.findField(manager, "b")
+            require(Context::class.java.isAssignableFrom(hostContextField.type) &&
+                Context::class.java.isAssignableFrom(pluginContextField.type))
             val callbackField = ModernReflect.findField(manager, "c")
             val callbackKind = ModernReflect.findField(callbackType, "a")
-            val isSystemApp = ModernReflect.findMethodExact(ModernReflect.findClass("i5.d", loader),
-                "i", arrayOf(Context::class.java, String::class.java))
             val invoke = ModernReflect.findMethodExact(callbackType, "invoke", arrayOf(Any::class.java))
             val titleIds = Collections.synchronizedMap(WeakHashMap<Resources, Map<String, Int>>())
             val owners = Collections.synchronizedMap(WeakHashMap<Any, WeakReference<Any>>())
-            ModernHookRegistry.installCompat("quick-entry:clock-editor", constructor, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.throwable != null) return
-                    val owner = param.thisObject ?: return
-                    val callback = callbackField.get(owner) ?: return
-                    owners[callback] = WeakReference(owner)
+            ModernHookBridge.atomic {
+                ModernHookBridge.hookInterceptor(constructor) { chain ->
+                    val result = chain.proceed()
+                    chain.thisObject?.let { owner ->
+                        callbackField.get(owner)?.let { callback -> owners[callback] = WeakReference(owner) }
+                    }
+                    result
                 }
-            })
-            ModernHookRegistry.installCompat("quick-entry:clock-list", invoke, object : ModernMethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val callback = param.thisObject ?: return
-                    if (callbackKind.getInt(callback) != 3) return
-                    val owner = owners[callback]?.get() ?: return
-                    val original = param.args[0] as? List<*> ?: return
+                ModernHookBridge.hookInterceptor(invoke) { chain ->
+                    if (!FeatureConfig.enabled(FeaturePolicy.QUICK_ENTRIES)) return@hookInterceptor chain.proceed()
+                    val callback = chain.thisObject ?: return@hookInterceptor chain.proceed()
+                    if (callbackKind.getInt(callback) != 3) return@hookInterceptor chain.proceed()
+                    val owner = owners[callback]?.get() ?: return@hookInterceptor chain.proceed()
+                    val original = chain.getArg(0) as? List<*> ?: return@hookInterceptor chain.proceed()
                     val present = HashSet<String>(original.size)
                     var insertionIndex = original.size
                     original.forEachIndexed { index, entry ->
@@ -71,7 +80,7 @@ internal object WallpaperQuickEntryHooks {
                         present.add(id)
                         if (id == "add") insertionIndex = index
                     }
-                    if (entryIds.all(present::contains)) return
+                    if (entryIds.all(present::contains)) return@hookInterceptor chain.proceed()
                     val pluginContext = pluginContextField.get(owner) as Context
                     val resources = pluginContext.resources
                     val ids = titleIds[resources] ?: entryIds.associateWith { id ->
@@ -88,8 +97,12 @@ internal object WallpaperQuickEntryHooks {
                         completed.add(insertionIndex++, entry)
                     }
                     if ("assistant" !in present) {
-                        val geminiIsSystemApp = isSystemApp.invoke(null, pluginContext, "com.google.android.apps.bard") == true
-                        add("assistant", if (geminiIsSystemApp) "affordance_digital_assistant" else "affordance_assistant",
+                        val hostContext = hostContextField.get(owner) as Context
+                        val geminiAvailable = runCatching {
+                            hostContext.applicationContext.packageManager
+                                .getApplicationInfo("com.google.android.apps.bard", 0).enabled
+                        }.getOrDefault(false)
+                        add("assistant", if (geminiAvailable) "affordance_digital_assistant" else "affordance_assistant",
                             packageName = "com.google.android.apps.bard")
                     }
                     // Use SystemUI's current status, not the plugin observer's initialization snapshot.
@@ -100,16 +113,13 @@ internal object WallpaperQuickEntryHooks {
                     if ("home" !in present)
                         add("home", "affordance_homecontrol", Settings.System.getInt(pluginContext.contentResolver,
                             "oplus_home_controller_enable_state", 0) == 1)
-                    param.args[0] = completed
+                    chain.proceed(arrayOf(completed))
                 }
-            })
+            }
             installed = true
             HookLog.i("NativeQuickEntries", "Restored native wallpaper clock editor entries")
             true
         }.getOrElse {
-            // A retry must never reuse one hook with another attempt's owner map.
-            runCatching { ModernHookRegistry.unhook("quick-entry:clock-list") }
-            runCatching { ModernHookRegistry.unhook("quick-entry:clock-editor") }
             HookLog.w("NativeQuickEntries", "Clock editor binding unavailable; original behavior retained", it)
             false
         }

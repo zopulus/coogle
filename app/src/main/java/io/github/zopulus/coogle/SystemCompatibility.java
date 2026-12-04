@@ -1,25 +1,25 @@
 package io.github.zopulus.coogle;
 
 /** The only platform eligibility requirement is ColorOS major version 17. */
-public final class SystemCompatibility {
+final class SystemCompatibility {
+    private static final boolean COLOR_OS_17 = checkColorOs17();
+
     private SystemCompatibility() { }
 
-    public static boolean isColorOs17() {
+    static boolean isColorOs17() {
+        return COLOR_OS_17;
+    }
+
+    private static boolean checkColorOs17() {
         try {
-            Class<?> properties = Class.forName("android.os.SystemProperties");
-            String version = (String) properties.getMethod("get", String.class)
-                    .invoke(null, "ro.build.version.oplusrom");
+            var get = Class.forName("android.os.SystemProperties").getMethod("get", String.class);
+            String version = (String) get.invoke(null, "ro.build.version.oplusrom");
             if (version == null || version.isEmpty()) {
-                version = (String) properties.getMethod("get", String.class)
-                        .invoke(null, "ro.build.version.oplusrom.display");
+                version = (String) get.invoke(null, "ro.build.version.oplusrom.display");
             }
-            return matchesVersion(version);
+            return version != null && version.trim().matches("(?i)V?17(?:\\.[0-9]+)*");
         } catch (ReflectiveOperationException | RuntimeException failure) {
             return false;
         }
-    }
-
-    static boolean matchesVersion(String value) {
-        return value != null && value.trim().matches("(?i)V?17(?:\\.[0-9]+)*");
     }
 }

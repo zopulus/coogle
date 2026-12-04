@@ -1,11 +1,11 @@
 // Derived from MiToverG422/ONextBox, commit 1ce6ad3559c9c6ba33f8d8179b1ede55198961e2. GPL-3.0. See LICENSE and NOTICE.txt.
 package io.github.zopulus.coogle.migration
 
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_PACKAGE
-import io.github.zopulus.coogle.migration.AssistantRuntime.ANDROID_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_ASSISTANT_APP_FEATURE
 import io.github.zopulus.coogle.migration.AssistantRuntime.CONTEXTUAL_SEARCH_SYSTEM_FEATURE
 import io.github.zopulus.coogle.migration.AssistantRuntime.BREENO_SPEECH_FEATURE
@@ -22,7 +22,7 @@ internal object AssistantFeatureHooks {
             val cls = XposedHelpers.findClassIfExists(className, classLoader) ?: return@forEach
             cls.declaredMethods
                 .filter { method ->
-                    method.name in setOf("hasFeature", "hasFeatureMap") &&
+                    (method.name == "hasFeature" || method.name == "hasFeatureMap") &&
                         method.returnType == java.lang.Boolean.TYPE &&
                         method.parameterTypes.firstOrNull() == String::class.java
                 }
@@ -30,17 +30,9 @@ internal object AssistantFeatureHooks {
                     val key = "$packageName:native-assistant-feature:${method.toGenericString()}"
                     if (!installedHooks.add(key)) return@forEach
                     runCatching {
-                        XposedBridge.hookMethod(
-                            method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
-                                    val featureName = param.args.firstOrNull() as? String ?: return
-                                    if (featureName == BREENO_SPEECH_FEATURE) {
-                                        param.result = false
-                                    }
-                                }
-                            },
-                        )
+                        XposedBridge.hookInterceptor(method) { chain ->
+                            if (chain.getArg(0) == BREENO_SPEECH_FEATURE) false else chain.proceed()
+                        }
                     }.onFailure {
                         installedHooks.remove(key)
                         log("Failed to override $BREENO_SPEECH_FEATURE in $className", it)
@@ -56,23 +48,17 @@ internal object AssistantFeatureHooks {
         providerClass?.declaredMethods
             ?.filter { method ->
                 method.returnType == java.lang.Boolean.TYPE &&
-                    method.name in setOf("getBoolean", "isFeatureSupport") &&
+                    (method.name == "getBoolean" || method.name == "isFeatureSupport") &&
                     method.parameterTypes.any { it == String::class.java }
             }
             ?.forEach { method ->
+                val stringIndex = method.parameterTypes.indexOfFirst { it == String::class.java }
                 val key = "systemui:native-assistant-app-feature:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
-                        method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                if (param.args.any { it == GOOGLE_ASSISTANT_APP_FEATURE }) {
-                                    param.result = true
-                                }
-                            }
-                        },
-                    )
+                    XposedBridge.hookInterceptor(method) { chain ->
+                        if (chain.getArg(stringIndex) == GOOGLE_ASSISTANT_APP_FEATURE) true else chain.proceed()
+                    }
                 }.onFailure {
                     installedHooks.remove(key)
                     log("Failed to override Google Assistant app feature", it)
@@ -87,15 +73,9 @@ internal object AssistantFeatureHooks {
         val key = "systemui:native-assistant-option"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                optionClass,
-                "loadAppFeature",
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        forceStaticBoolean(optionClass, "isGoogleAssistantSupport", true)
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(optionClass, "loadAppFeature") { chain ->
+                chain.proceed().also { forceStaticBoolean(optionClass, "isGoogleAssistantSupport", true) }
+            }
         }.onFailure {
             installedHooks.remove(key)
             log("Failed to keep Google Assistant SystemUI option enabled", it)
@@ -107,7 +87,7 @@ internal object AssistantFeatureHooks {
     ) {
         val classNames = buildList {
             add("android.app.ApplicationPackageManager")
-            if (packageName == SYSTEM_PACKAGE || packageName == ANDROID_PACKAGE) {
+            if (packageName == SYSTEM_PACKAGE) {
                 // The service-side hook makes the synthetic XML feature visible to unscoped
                 // clients such as the Google app too, matching a real permissions XML entry.
                 add("com.android.server.pm.PackageManagerService")
@@ -128,17 +108,11 @@ internal object AssistantFeatureHooks {
                         "$packageName:contextual-search-system-feature:${method.toGenericString()}"
                     if (!installedHooks.add(key)) return@forEach
                     runCatching {
-                        XposedBridge.hookMethod(
-                            method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
-                                    if (param.args.firstOrNull() == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
-                                        LspConfig.isAssistantNativeCircleEnabledXposed()) {
-                                        param.result = true
-                                    }
-                                }
-                            },
-                        )
+                        XposedBridge.hookInterceptor(method) { chain ->
+                            if (chain.getArg(0) == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
+                                FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true
+                            else chain.proceed()
+                        }
                     }.onFailure {
                         installedHooks.remove(key)
                         log("Failed to expose contextual-search system feature in $className", it)

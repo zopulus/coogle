@@ -7,7 +7,6 @@ enum class UiStyle(val title: String) {
     companion object {
         val default = COUI
 
-        @JvmStatic
         fun fromPreference(value: String?): UiStyle = entries.firstOrNull { it.name == value } ?: default
     }
 }

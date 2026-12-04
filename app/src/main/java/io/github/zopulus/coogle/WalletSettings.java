@@ -1,31 +1,21 @@
 package io.github.zopulus.coogle;
 
-import java.io.IOException;
-
 /** A wallet enable is committed only after the system payment default is verified. */
 final class WalletSettings {
     interface Undo { void restore() throws Exception; }
-    interface Payment {
-        boolean isGoogleDefault() throws Exception;
-        Undo selectGoogle() throws Exception;
-    }
     interface Save { boolean commit(boolean enabled); }
-    interface Gesture { Undo apply(boolean enabled) throws Exception; }
-    static void save(boolean enabled, boolean previous, Payment payment, Gesture gesture, Save save) throws Exception {
+    static void save(boolean enabled, boolean previous, WalletPayment payment, WalletNativeGesture gesture, Save save) throws Exception {
         Undo undo = null;
         Undo gestureUndo = null;
         boolean committing = false;
         try {
-            if (enabled && !payment.isGoogleDefault()) {
-                undo = payment.selectGoogle();
-                if (!payment.isGoogleDefault()) throw new IOException("默认付款应用设置未生效，请检查 Google 钱包与系统 NFC 设置。");
-            }
+            if (enabled) undo = payment.ensureGoogleDefault();
             gestureUndo = gesture.apply(enabled);
             committing = true;
-            if (!save.commit(enabled)) throw new IOException("配置未保存，请检查 LSPosed 连接。");
+            if (!save.commit(enabled)) throw new UserException(R.string.err_save_uncommitted);
         } catch (Exception failure) {
             if (committing) {
-                try { if (!save.commit(previous)) throw new IOException("无法恢复钱包开关配置。"); }
+                try { if (!save.commit(previous)) throw new UserException(R.string.err_wallet_restore_toggle_failed); }
                 catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             }
             if (gestureUndo != null) {

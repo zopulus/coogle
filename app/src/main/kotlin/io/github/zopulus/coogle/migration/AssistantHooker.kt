@@ -2,9 +2,12 @@
 package io.github.zopulus.coogle.migration
 
 import android.content.Context
-import io.github.zopulus.coogle.migration.compat.ModernHookRegistry
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
+import io.github.libxposed.api.XposedInterface
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
+import java.util.concurrent.CopyOnWriteArrayList
 import io.github.zopulus.coogle.migration.AssistantLauncherHooks.hookLauncher
 import io.github.zopulus.coogle.migration.AssistantSettingsHooks.hookSettings
 import io.github.zopulus.coogle.migration.AssistantSystemUiHooks.hookSystemUi
@@ -13,7 +16,6 @@ import io.github.zopulus.coogle.migration.AssistantPowerHooks.hookNativePowerLon
 import io.github.zopulus.coogle.migration.AssistantVoiceHooks.hookVoiceInteractionServiceRepair
 import io.github.zopulus.coogle.migration.ContextualSearchHooks.hookContextualSearch
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_PACKAGE
-import io.github.zopulus.coogle.migration.AssistantRuntime.ANDROID_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_UI_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.LAUNCHER_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.SETTINGS_PACKAGE
@@ -21,10 +23,10 @@ import io.github.zopulus.coogle.migration.AssistantRuntime.log
 import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
 import io.github.zopulus.coogle.migration.AssistantRuntime.systemContext
 
-object AssistantHooker {
+internal object AssistantHooker {
     fun hook(packageName: String, classLoader: ClassLoader) {
         when (packageName) {
-            SYSTEM_PACKAGE, ANDROID_PACKAGE -> hookSystem(packageName, classLoader)
+            SYSTEM_PACKAGE -> hookSystem(packageName, classLoader)
             SYSTEM_UI_PACKAGE -> hookSystemUi(classLoader)
             LAUNCHER_PACKAGE -> hookLauncher(classLoader)
             SETTINGS_PACKAGE -> hookSettings(classLoader)
@@ -39,39 +41,38 @@ object AssistantHooker {
         val cls = XposedHelpers.findClassIfExists("com.android.server.SystemService", classLoader) ?: return
         if (!installedHooks.add(key)) return
         runCatching {
-            cls.declaredMethods
-                .filter { method -> method.name == "getContext" }
-                .forEach { method ->
-                    val handleKey = "assistant:system-context:${method.toGenericString()}"
-                    ModernHookRegistry.installCompat(
-                        handleKey,
-                        method,
-                        object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        (param.result as? Context)?.let {
-                            systemContext = it
-                            sequenceOf(
-                                param.thisObject?.javaClass?.classLoader,
-                                it.classLoader,
-                                Thread.currentThread().contextClassLoader
-                            ).filterNotNull().distinct().forEach { runtimeClassLoader ->
-                                retrySystemHooks(packageName, runtimeClassLoader)
+            val handles = CopyOnWriteArrayList<XposedInterface.HookHandle>()
+            ModernHookBridge.atomic {
+                cls.declaredMethods
+                    .filter { method -> method.name == "getContext" }
+                    .forEach { method ->
+                        handles += ModernHookBridge.hookInterceptor(method) { chain ->
+                            val result = chain.proceed()
+                            (result as? Context)?.let {
+                                systemContext = it
+                                sequenceOf(
+                                    chain.thisObject?.javaClass?.classLoader,
+                                    it.classLoader,
+                                    Thread.currentThread().contextClassLoader,
+                                ).filterNotNull().distinct().forEach { runtimeClassLoader ->
+                                    retrySystemHooks(packageName, runtimeClassLoader)
+                                }
+                                // SystemService#getContext is common during boot. It is needed only to
+                                // capture the first valid context and retry late OEM targets once.
+                                handles.forEach { handle -> runCatching { handle.unhook() } }
+                                handles.clear()
                             }
-                            // SystemService#getContext is common during boot. It is needed only to
-                            // capture the first valid context and retry late OEM targets once.
-                            ModernHookRegistry.unhookPrefix("assistant:system-context:")
+                            result
                         }
                     }
-                        },
-                    )
-                }
+            }
         }.onFailure {
             installedHooks.remove(key)
             log("Failed to hook SystemService.getContext", it)
         }
     }
     private fun retrySystemHooks(packageName: String, classLoader: ClassLoader) {
-        if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
+        if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) {
             hookContextualSearch(packageName, classLoader)
         }
         hookNativeAssistantFeatureRoute(packageName, classLoader)

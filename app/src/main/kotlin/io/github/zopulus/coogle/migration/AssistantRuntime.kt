@@ -6,15 +6,15 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.os.Process
+import android.os.UserHandle
 import android.provider.Settings
 import java.util.concurrent.ConcurrentHashMap
 import java.lang.reflect.Field
 
 @SuppressLint("StaticFieldLeak")
 internal object AssistantRuntime {
-    private const val TAG = "AssistantBridge-Assistant"
+    private const val TAG = "Assistant"
     const val SYSTEM_PACKAGE = "system"
-    const val ANDROID_PACKAGE = "android"
     const val SYSTEM_UI_PACKAGE = "com.android.systemui"
     const val LAUNCHER_PACKAGE = "com.android.launcher"
     const val SETTINGS_PACKAGE = "com.android.settings"
@@ -120,25 +120,36 @@ internal object AssistantRuntime {
             1,
         ) == 1
     }
+    private val getCurrentUserMethod by lazy {
+        runCatching {
+            ActivityManager::class.java.getDeclaredMethod("getCurrentUser").apply { isAccessible = true }
+        }.getOrNull()
+    }
     fun resolveCurrentUserId(): Int {
         return runCatching {
-            ActivityManager::class.java.getDeclaredMethod("getCurrentUser").apply {
-                isAccessible = true
-            }.invoke(null) as Int
-        }.getOrDefault(Process.myUid() / 100_000)
+            getCurrentUserMethod?.invoke(null) as? Int
+        }.getOrNull() ?: (Process.myUid() / 100_000)
+    }
+    private val userHandleGetIdentifier by lazy {
+        runCatching {
+            UserHandle::class.java.getMethod("getIdentifier")
+        }.getOrNull()
     }
     fun extractUserId(value: Any?): Int? {
         if (value == null) return null
-        listOf("getUserIdentifier", "getIdentifier").forEach { methodName ->
+        if (value is UserHandle) {
+            return runCatching { userHandleGetIdentifier?.invoke(value) as? Int }.getOrNull()
+        }
+        for (methodName in arrayOf("getUserIdentifier", "getIdentifier")) {
             val result = runCatching {
                 value.javaClass.getMethod(methodName).invoke(value) as? Int
             }.getOrNull()
             if (result != null) return result
         }
         return runCatching {
-            val userHandle = value.javaClass.getMethod("getUserHandle").invoke(value)
+            val userHandle = value.javaClass.getMethod("getUserHandle").invoke(value) as? UserHandle
                 ?: return@runCatching null
-            userHandle.javaClass.getMethod("getIdentifier").invoke(userHandle) as? Int
+            userHandleGetIdentifier?.invoke(userHandle) as? Int
         }.getOrNull()
     }
     fun log(message: String, throwable: Throwable? = null) {

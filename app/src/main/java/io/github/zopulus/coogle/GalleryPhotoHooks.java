@@ -4,8 +4,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -18,8 +20,7 @@ final class GalleryPhotoHooks {
 
     static void install(HookInstaller hooks, ClassLoader loader) {
         if (!FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) return;
-        int mark = hooks.mark();
-        try {
+        hooks.runAtomic("Gallery photo Lens recommendations unavailable", () -> {
             Class<?> features = HookInstaller.target(loader, CLASSES + "exb");
             Method query = features.getDeclaredMethod("c", int.class, String.class, boolean.class);
             if (query.getReturnType() != boolean.class) throw new NoSuchMethodException(query.toString());
@@ -51,10 +52,11 @@ final class GalleryPhotoHooks {
             Class<?> translate = HookInstaller.target(loader, PHOTO_PAGE + "viewmodel.funcRecommend.FuncItem$o");
 
             hooks.install(query, chain -> {
-                if (FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) {
-                    Object key = chain.getArg(1);
-                    if (LENS_FLAG.equals(key)) return true;
-                    if ("is_region_cn".equals(key) && Boolean.TRUE.equals(readingPhotoInputs.get())) return false;
+                Object key = chain.getArg(1);
+                if (LENS_FLAG.equals(key) && FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) return true;
+                if ("is_region_cn".equals(key) && Boolean.TRUE.equals(readingPhotoInputs.get())
+                        && FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) {
+                    return false;
                 }
                 return chain.proceed();
             });
@@ -99,20 +101,29 @@ final class GalleryPhotoHooks {
                         || !(items.get(original) instanceof List<?> actions)) return chain.proceed();
 
                 // Translate can be returned in a photo's first batch, before the native Lens action.
-                List<?> updated = actions.stream().filter(action -> !translate.isInstance(action)).toList();
-                if (updated.size() == actions.size()) return chain.proceed();
-                return chain.proceed(new Object[] {copy.newInstance(status.get(original), imageKey.get(original), updated)});
+                for (Object action : actions) {
+                    if (!translate.isInstance(action)) continue;
+                    List<Object> updated = new ArrayList<>(actions.size() - 1);
+                    for (Object item : actions) if (!translate.isInstance(item)) updated.add(item);
+                    return chain.proceed(new Object[] {copy.newInstance(status.get(original), imageKey.get(original), updated)});
+                }
+                return chain.proceed();
             });
             hooks.info("Gallery photo Lens recommendations installed");
-        } catch (Throwable failure) {
-            hooks.unhookSince(mark);
-            hooks.error("Gallery photo Lens recommendations unavailable", failure);
-        }
+        });
     }
 
+    private static final Intent LENS_INTENT = new Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE);
+    private static volatile long lensCheckedAt;
+    private static volatile boolean lensResolved;
+
     private static boolean hasLens(Context context) {
-        Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE);
-        return view.resolveActivity(context.getPackageManager()) != null;
+        long now = SystemClock.elapsedRealtime();
+        if (lensCheckedAt != 0L && now - lensCheckedAt < 30_000L) return lensResolved;
+        boolean resolved = LENS_INTENT.resolveActivity(context.getPackageManager()) != null;
+        lensResolved = resolved;
+        lensCheckedAt = now == 0L ? 1L : now;
+        return resolved;
     }
 
     private GalleryPhotoHooks() {}

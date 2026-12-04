@@ -2,15 +2,15 @@
 package io.github.zopulus.coogle.migration
 
 import android.content.pm.FeatureInfo
-import io.github.zopulus.coogle.migration.compat.ModernHookRegistry
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
 import java.lang.reflect.Array as ReflectArray
-import java.lang.reflect.Method
 
 /** PackageManager view of CN-GMS feature declarations, without modifying system partitions. */
 internal object GmsRegionRestrictionHooker {
-    private const val TAG = "ONextBox-GmsRegion"
+    private const val TAG = "GmsRegion"
     private const val CLASS_SYSTEM_CONFIG = "com.android.server.SystemConfig"
     private const val CLASS_PACKAGE_MANAGER_SERVICE = "com.android.server.pm.PackageManagerService"
     private const val CLASS_IPACKAGE_MANAGER_IMPL =
@@ -25,22 +25,18 @@ internal object GmsRegionRestrictionHooker {
         "com.google.android.feature.services_updater",
     )
 
-    fun hook(classLoader: ClassLoader?): Boolean {
+    fun hook(classLoader: ClassLoader?) {
         val enabledAtStart = runCatching {
-            LspConfig.isGmsRegionRestrictionBypassEnabledXposed()
+            FeatureConfig.enabled(FeaturePolicy.GMS)
         }.getOrDefault(false)
-        if (!enabledAtStart) return false
+        if (!enabledAtStart) return
 
-        var hookedMethods = 0
-        hookedMethods += hookSystemConfig(classLoader)
-        hookedMethods += hookPackageManager(classLoader)
-
+        val hookedMethods = hookSystemConfig(classLoader) + hookPackageManager(classLoader)
         if (hookedMethods == 0) {
             HookLog.w(TAG, "No compatible PackageManager target found; CN-GMS bypass was not applied")
         } else {
             HookLog.i(TAG, "CN-GMS features masked through $hookedMethods system hook(s)")
         }
-        return hookedMethods > 0
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -52,12 +48,15 @@ internal object GmsRegionRestrictionHooker {
                 method.name == METHOD_GET_AVAILABLE_FEATURES && method.parameterCount == 0
             }
             .count { method ->
-                install(method) { param ->
-                    // SystemConfig normally returns an ArrayMap. Mutating that original map keeps
-                    // the declared return type intact and lets PackageManager inherit the removal.
-                    val map = param.result as? MutableMap<Any?, Any?> ?: return@install
-                    blockedFeatures.forEach(map::remove)
-                }
+                runCatching {
+                    ModernHookBridge.hookInterceptor(method) { chain ->
+                        // SystemConfig normally returns an ArrayMap. Mutating that original map keeps
+                        // the declared return type intact and lets PackageManager inherit the removal.
+                        val result = chain.proceed()
+                        (result as? MutableMap<Any?, Any?>)?.let { map -> blockedFeatures.forEach(map::remove) }
+                        result
+                    }
+                }.isSuccess
             }
     }
 
@@ -80,11 +79,8 @@ internal object GmsRegionRestrictionHooker {
             }
             .count { method ->
                 runCatching {
-                    ModernHookRegistry.installInterceptor(
-                        key = "gms-region:${method.declaringClass.name}:${method.toGenericString()}",
-                        executable = method,
-                    ) { chain ->
-                        if (chain.args.firstOrNull() in blockedFeatures) false else chain.proceed()
+                    ModernHookBridge.hookInterceptor(method) { chain ->
+                        if (chain.getArg(0) in blockedFeatures) false else chain.proceed()
                     }
                 }.isSuccess
             }
@@ -97,23 +93,12 @@ internal object GmsRegionRestrictionHooker {
                 method.name == METHOD_GET_SYSTEM_AVAILABLE_FEATURES && method.parameterCount == 0
             }
             .count { method ->
-                install(method) { param ->
-                    param.result = filterFeatureArray(param.result)
-                }
+                runCatching {
+                    ModernHookBridge.hookInterceptor(method) { chain ->
+                        filterFeatureArray(chain.proceed())
+                    }
+                }.isSuccess
             }
-    }
-
-    private fun install(method: Method, after: (ModernMethodHook.MethodHookParam) -> Unit): Boolean {
-        val key = "gms-region:${method.declaringClass.name}:${method.toGenericString()}"
-        return runCatching {
-            ModernHookRegistry.installCompat(
-                key = key,
-                executable = method,
-                callback = object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) = after(param)
-                },
-            )
-        }.isSuccess
     }
 
     private fun filterFeatureArray(value: Any?): Any? {
@@ -130,13 +115,7 @@ internal object GmsRegionRestrictionHooker {
     private fun isBlockedFeature(value: Any?): Boolean =
         (value as? FeatureInfo)?.name in blockedFeatures
 
-    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? {
-        listOf(classLoader, null, ClassLoader.getSystemClassLoader())
-            .distinct()
-            .forEach { loader ->
-                ModernReflect.findClassIfExists(className, loader)?.let { return it }
-            }
-        return null
-    }
+    private fun findClass(className: String, classLoader: ClassLoader?): Class<*>? =
+        ModernReflect.findClassIfExists(className, classLoader)
+            ?: ModernReflect.findClassIfExists(className, ClassLoader.getSystemClassLoader())
 }
-

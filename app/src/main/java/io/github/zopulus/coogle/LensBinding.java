@@ -45,11 +45,19 @@ final class LensBinding {
     }
 
     private static boolean isTalkConstructor(Class<?>[] p) {
-        // 17.72 adds a fourth leading reference; 17.73/17.75 add the eleventh/twelfth flags.
-        if ((p.length != 6 && p.length != 10 && p.length != 14 && p.length != 15 && p.length != 16 && p.length != 17)
-                || p[p.length - 1].isPrimitive()) return false;
-        int flagsStart = p.length >= 15 ? 4 : 3;
-        for (int i = 0; i < flagsStart; i++) if (p[i].isPrimitive()) return false;
+        // Structural invariant across Google 17.68+: 3..6 leading reference dependencies,
+        // >= 2 contiguous boolean feature flags, and 1 trailing non-primitive state parameter.
+        if (p.length < 6 || p.length > 32 || p[p.length - 1].isPrimitive() || p[p.length - 1] == Boolean.class)
+            return false;
+        int flagsStart = -1;
+        for (int i = 0; i < p.length - 1; i++) {
+            if (p[i] == boolean.class) {
+                flagsStart = i;
+                break;
+            }
+            if (p[i].isPrimitive()) return false;
+        }
+        if (flagsStart < 3 || flagsStart > 6 || (p.length - 1 - flagsStart) < 2) return false;
         for (int i = flagsStart; i < p.length - 1; i++) if (p[i] != boolean.class) return false;
         return true;
     }

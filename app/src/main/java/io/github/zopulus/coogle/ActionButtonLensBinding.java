@@ -56,9 +56,9 @@ final class ActionButtonLensBinding {
 
     Context context(Object owner) throws IllegalAccessException { return (Context) context.get(owner); }
 
-    void showHint(Context context, int icon) throws ReflectiveOperationException {
-        hint.invoke(hintFactory.invoke(null, context), 3, "io.github.zopulus.coogle", "长按使用智能镜头",
-                Integer.valueOf(icon), "长按使用智能镜头", false);
+    void showHint(Context context, int icon, String text) throws ReflectiveOperationException {
+        hint.invoke(hintFactory.invoke(null, context), 3, BuildConfig.APPLICATION_ID, text,
+                Integer.valueOf(icon), text, false);
     }
 
     static boolean matchesShortPress(Intent intent, String scene) {

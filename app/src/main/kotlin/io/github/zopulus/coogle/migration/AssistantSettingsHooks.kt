@@ -5,8 +5,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookNativeAssistantFeatureRoute
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookContextualSearchSystemFeature
@@ -21,7 +22,7 @@ import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
 internal object AssistantSettingsHooks {
     /** Contextual-search settings visibility. */
     fun hookSettings(classLoader: ClassLoader) {
-        val nativeCircleEnabled = LspConfig.isAssistantNativeCircleEnabledXposed()
+        val nativeCircleEnabled = FeatureConfig.enabled(FeaturePolicy.NAVIGATION)
 
         if (nativeCircleEnabled) {
             hookContextualSearchSystemFeature(SETTINGS_PACKAGE, classLoader)
@@ -42,16 +43,11 @@ internal object AssistantSettingsHooks {
                 val key = "settings:power-menu-details:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
-                        method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                val context = findContext(param.thisObject) ?: return
-                                openNativePowerMenuSettings(context)
-                                param.result = null
-                            }
-                        },
-                    )
+                    XposedBridge.hookInterceptor(method) { chain ->
+                        val context = findContext(chain.thisObject) ?: return@hookInterceptor chain.proceed()
+                        openNativePowerMenuSettings(context)
+                        null
+                    }
                 }.onFailure {
                     installedHooks.remove(key)
                     log("Failed to connect the power-menu details page", it)
@@ -71,30 +67,22 @@ internal object AssistantSettingsHooks {
             val key = "settings:power-menu-utils:$methodName"
             if (!installedHooks.add(key)) return@forEach
             runCatching {
-                XposedBridge.hookAllMethods(
-                    utilsClass,
-                    methodName,
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            val context = param.args.firstOrNull() as? Context ?: return
-                            when (methodName) {
-                                "isLongPressPowerSettingAvailable" -> param.result = true
-                                "isLongPressPowerForAssistantEnabled" ->
-                                    param.result = isPowerAssistantEnabled(context)
-
-                                "setLongPressPowerForAssistant" -> {
-                                    writeNativePowerChoice(context, assistant = true)
-                                    param.result = true
-                                }
-
-                                "setLongPressPowerForPowerMenu" -> {
-                                    writeNativePowerChoice(context, assistant = false)
-                                    param.result = true
-                                }
-                            }
+                XposedBridge.hookAllInterceptors(utilsClass, methodName) { chain ->
+                    val context = chain.args.firstOrNull() as? Context ?: return@hookAllInterceptors chain.proceed()
+                    when (methodName) {
+                        "isLongPressPowerSettingAvailable" -> true
+                        "isLongPressPowerForAssistantEnabled" -> isPowerAssistantEnabled(context)
+                        "setLongPressPowerForAssistant" -> {
+                            writeNativePowerChoice(context, assistant = true)
+                            true
                         }
-                    },
-                )
+                        "setLongPressPowerForPowerMenu" -> {
+                            writeNativePowerChoice(context, assistant = false)
+                            true
+                        }
+                        else -> chain.proceed()
+                    }
+                }
             }.onFailure {
                 installedHooks.remove(key)
                 log("Failed to bridge $methodName to the C17 power setting", it)
@@ -142,17 +130,9 @@ internal object AssistantSettingsHooks {
         val key = "settings:native-circle-feature"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                featureClass,
-                "isSupportCircleToSearch",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
-                            param.result = true
-                        }
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(featureClass, "isSupportCircleToSearch") { chain ->
+                if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true else chain.proceed()
+            }
             log("Enabled the ColorOS 17 Circle to Search settings category")
         }.onFailure {
             installedHooks.remove(key)
@@ -167,15 +147,7 @@ internal object AssistantSettingsHooks {
         val key = "settings:disable-breeno-speech-feature"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                featureClass,
-                "isSupportSpeechAssist",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.result = false
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(featureClass, "isSupportSpeechAssist") { false }
             log("Disabled the conflicting Breeno navigation assistant setting")
         }.onFailure {
             installedHooks.remove(key)

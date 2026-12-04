@@ -2,7 +2,7 @@
 # Sourced by the installer so abort stops installation before an incomplete .replace mount.
 PACKAGE=com.google.android.googlequicksearchbox
 APP_DIR="$MODPATH/system/priv-app/GoogleQuickSearchBox"
-apks=$(pm path "$PACKAGE" 2>/dev/null) || abort "Cannot query installed Google APKs"
+apks=$(cmd package path "$PACKAGE" 2>/dev/null) || abort "Cannot query installed Google APKs"
 [ -n "$apks" ] || abort "Google app is not installed"
 mkdir -p "$APP_DIR" || abort "Cannot prepare Google system app directory"
 find "$APP_DIR" -maxdepth 1 -type f -name '*.apk' -delete || abort "Cannot clear old Google APKs"
@@ -16,5 +16,3 @@ while IFS= read -r line; do
 done <<EOF
 $apks
 EOF
-. "$MODPATH/mount-google.sh"
-prepare_google_mount "$MODPATH" || abort "Cannot prepare Google mount mode"

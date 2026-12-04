@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.zopulus.coogle.overlay.contextualsearch"
-    android:versionCode="132" android:versionName="1.3.2">
+    package="io.github.zopulus.coogle.overlay.contextualsearch">
     <uses-sdk android:minSdkVersion="35" android:targetSdkVersion="37" />
     <overlay android:targetPackage="android" android:isStatic="true" android:priority="999" />
     <application android:hasCode="false" android:label="Coogle contextual search configuration" />

@@ -6,8 +6,9 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Bundle
 import android.provider.Settings
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import java.util.ArrayDeque
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookNativeAssistantFeatureRoute
@@ -39,7 +40,7 @@ internal object AssistantSystemUiHooks {
     }
     /** Contextual-search permission and feature gates. */
     private fun hookSystemUiExperimentalRoutes(classLoader: ClassLoader) {
-        val nativeCircleEnabled = LspConfig.isAssistantNativeCircleEnabledXposed()
+        val nativeCircleEnabled = FeatureConfig.enabled(FeaturePolicy.NAVIGATION)
         hookNativeAssistantFeatureRoute(SYSTEM_UI_PACKAGE, classLoader)
         hookSystemUiBreenoAssistantFeature(classLoader)
         hookGoogleAssistantAppFeature(classLoader)
@@ -60,15 +61,7 @@ internal object AssistantSystemUiHooks {
             val key = "systemui:assistant-tutorial-observer"
             if (installedHooks.add(key)) {
                 runCatching {
-                    XposedBridge.hookAllMethods(
-                        observerClass,
-                        "onChange",
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                param.result = null
-                            }
-                        },
-                    )
+                    XposedBridge.hookAllInterceptors(observerClass, "onChange") { null }
                 }.onFailure {
                     installedHooks.remove(key)
                     log("Failed to suppress the domestic tutorial reset", it)
@@ -83,13 +76,13 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:assistant-tutorial-migration"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllConstructors(
-                managerClass,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val context = param.args.firstOrNull() as? Context
-                            ?: findContext(param.thisObject)
-                            ?: return
+            XposedBridge.atomic {
+                managerClass.declaredConstructors.forEach { constructor ->
+                    XposedBridge.hookInterceptor(constructor) { chain ->
+                        val result = chain.proceed()
+                        val context = chain.args.firstOrNull() as? Context
+                            ?: findContext(chain.thisObject)
+                            ?: return@hookInterceptor result
                         val resolver = context.contentResolver
                         val stored = Settings.Secure.getString(
                             resolver,
@@ -110,9 +103,10 @@ internal object AssistantSystemUiHooks {
                             )
                             log("Migrated the already-seen C17 assistant tutorial state")
                         }
+                        result
                     }
-                },
-            )
+                }
+            }
         }.onFailure {
             installedHooks.remove(key)
             log("Failed to migrate the assistant tutorial state", it)
@@ -126,15 +120,7 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:disable-breeno-power-assistant"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                featureClass,
-                "isBreenoAsVoiceAssistant",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.result = false
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(featureClass, "isBreenoAsVoiceAssistant") { false }
             log("Disabled the cached Breeno power-button assistant route in SystemUI")
         }.onFailure {
             installedHooks.remove(key)
@@ -152,47 +138,42 @@ internal object AssistantSystemUiHooks {
                 runCatching {
                     val activityManager = XposedHelpers.findField(assistManagerClass, "mActivityManager")
                     require(ActivityManager::class.java.isAssignableFrom(activityManager.type))
-                    XposedBridge.hookAllMethods(
-                        assistManagerClass,
-                        "startAssist\$1",
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                val enabled = isEnabledNativeInvocation(param.args.firstOrNull())
-                                val frames = nativeAssistantRouteFrames.get()
-                                    ?: ArrayDeque<Boolean>().also(nativeAssistantRouteFrames::set)
-                                // A disabled inner call still runs within an enabled outer route.
-                                frames.addLast(enabled || frames.peekLast() == true)
-                                if (!enabled) return
-                                val bundle = param.args.firstOrNull() as? Bundle ?: return
-                                val type = bundle.getInt("invocation_type", 0)
-                                if (type != INVOCATION_TYPE_CIRCLE_TO_SEARCH &&
-                                    type != INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE) return
-                                if (type == INVOCATION_TYPE_CIRCLE_TO_SEARCH &&
-                                    NativeCircleStart.usesDomesticBridge && NativeCircleStart.isGestureNavigation()) {
-                                    val context = systemContext ?: findSystemContext()
-                                    // The launcher already completed its animation for this entry.
-                                    if (context == null || !NativeCircleStart.permitsNow(context) || triggerCircleToSearchC17()) {
-                                        param.result = null
+                    XposedBridge.hookAllInterceptors(assistManagerClass, "startAssist\$1") { chain ->
+                        val firstArg = chain.args.firstOrNull()
+                        val enabled = isEnabledNativeInvocation(firstArg)
+                        val frames = nativeAssistantRouteFrames.get()
+                            ?: ArrayDeque<Boolean>().also(nativeAssistantRouteFrames::set)
+                        // A disabled inner call still runs within an enabled outer route.
+                        frames.addLast(enabled || frames.peekLast() == true)
+                        try {
+                            if (enabled && firstArg is Bundle) {
+                                val type = firstArg.getInt("invocation_type", 0)
+                                if (type == INVOCATION_TYPE_CIRCLE_TO_SEARCH ||
+                                    type == INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE) {
+                                    if (type == INVOCATION_TYPE_CIRCLE_TO_SEARCH &&
+                                        NativeCircleStart.usesDomesticBridge && NativeCircleStart.isGestureNavigation()) {
+                                        val context = systemContext ?: findSystemContext()
+                                        // The launcher already completed its animation for this entry.
+                                        if (context == null || !NativeCircleStart.permitsNow(context) || triggerCircleToSearchC17()) {
+                                            return@hookAllInterceptors null
+                                        }
+                                    } else {
+                                        val manager = chain.thisObject
+                                        val activity = manager?.let { activityManager.get(it) as? ActivityManager }
+                                        // Route every circle request before the assistant picker/metrics path.
+                                        // Keep native recognition, animation and lock-task restrictions intact.
+                                        if (activity != null && activity.lockTaskModeState == 0 && triggerCircleToSearchC17()) {
+                                            return@hookAllInterceptors null
+                                        }
                                     }
-                                    return
-                                }
-                                val manager = param.thisObject ?: return
-                                val activity = activityManager.get(manager) as? ActivityManager ?: return
-                                // Route every circle request before the assistant picker/metrics path.
-                                // Keep native recognition, animation and lock-task restrictions intact.
-                                if (activity.lockTaskModeState == 0 &&
-                                    triggerCircleToSearchC17()) {
-                                    param.result = null
                                 }
                             }
-
-                            override fun afterHookedMethod(param: MethodHookParam) {
-                                val frames = nativeAssistantRouteFrames.get() ?: return
-                                frames.pollLast()
-                                if (frames.isEmpty()) nativeAssistantRouteFrames.remove()
-                            }
-                        },
-                    )
+                            chain.proceed()
+                        } finally {
+                            frames.pollLast()
+                            if (frames.isEmpty()) nativeAssistantRouteFrames.remove()
+                        }
+                    }
                     log("Hooked the ColorOS 17 SystemUI native assistant route")
                 }.onFailure {
                     installedHooks.remove(key)
@@ -208,17 +189,16 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:native-assistant-exp-gate"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                featureClass,
-                "isExpRegion",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (nativeAssistantRouteFrames.get()?.peekLast() == true) {
-                            param.result = true
-                        }
+            val methods = featureClass.declaredMethods.filter { it.name == "isExpRegion" }
+            check(methods.isNotEmpty()) { "FeatureOption#isExpRegion not found" }
+            XposedBridge.atomic {
+                methods.forEach { method ->
+                    XposedBridge.hookInterceptor(method) { chain ->
+                        if (nativeAssistantRouteFrames.get()?.peekLast() == true || (quickEntryExpDepth.get() ?: 0) > 0) true
+                        else chain.proceed()
                     }
-                },
-            )
+                }
+            }
         }.onFailure {
             installedHooks.remove(key)
             log("Failed to pass the ColorOS 17 assistant region gate", it)
@@ -232,12 +212,12 @@ internal object AssistantSystemUiHooks {
                     isPowerAssistantEnabled(context)
 
             INVOCATION_TYPE_GESTURE_CORNER_ASSISTANT ->
-                LspConfig.isAssistantNativeCircleEnabledXposed() &&
+                FeatureConfig.enabled(FeaturePolicy.NAVIGATION) &&
                     isGestureCornerAssistantEnabled(context)
 
             INVOCATION_TYPE_CIRCLE_TO_SEARCH,
             INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE,
-            -> LspConfig.isAssistantNativeCircleEnabledXposed() &&
+            -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) &&
                 isGestureCircleToSearchEnabled(context)
 
             else -> false
@@ -264,21 +244,13 @@ internal object AssistantSystemUiHooks {
             val key = "systemui:native-circle-feature-option"
             if (installedHooks.add(key)) {
                 runCatching {
-                    XposedBridge.hookAllMethods(
-                        featureClass,
-                        "init",
-                        object : XC_MethodHook() {
-                            override fun afterHookedMethod(param: MethodHookParam) {
-                                if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
-                                    forceStaticBoolean(
-                                        customizeClass,
-                                        "sIsSupportCircleToSearch",
-                                        true,
-                                    )
-                                }
+                    XposedBridge.hookAllInterceptors(featureClass, "init") { chain ->
+                        chain.proceed().also {
+                            if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) {
+                                forceStaticBoolean(customizeClass, "sIsSupportCircleToSearch", true)
                             }
-                        },
-                    )
+                        }
+                    }
                 }.onFailure {
                     installedHooks.remove(key)
                     log("Failed to keep native Circle to Search enabled", it)
@@ -304,26 +276,19 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:native-circle-business:${businessClass.name}"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedBridge.hookAllMethods(
-                businessClass,
-                "onLongPressed",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
-                        val context = systemContext ?: findContext(param.thisObject) ?: return
-                        if (!isGestureCircleToSearchEnabled(context) || !NativeCircleStart.isGestureNavigation()) return
-                        if (VisibleCircleGestureHooks.isRegistered()) {
-                            // The independent EXP-style listener owns this event now.
-                            param.result = null
-                            return
-                        }
-                        NativeCircleStart.afterRecents(context, {
-                            LspConfig.isAssistantNativeCircleEnabledXposed() && isGestureCircleToSearchEnabled(context)
-                        }) { triggerCircleToSearchC17() }
-                        param.result = null
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(businessClass, "onLongPressed") { chain ->
+                if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return@hookAllInterceptors chain.proceed()
+                val context = systemContext ?: findContext(chain.thisObject) ?: return@hookAllInterceptors chain.proceed()
+                if (!isGestureCircleToSearchEnabled(context) || !NativeCircleStart.isGestureNavigation())
+                    return@hookAllInterceptors chain.proceed()
+                if (!VisibleCircleGestureHooks.isRegistered()) {
+                    // Otherwise retain native business callback timing; independent listener suppresses domestic actions.
+                    NativeCircleStart.afterRecents(context, {
+                        FeatureConfig.enabled(FeaturePolicy.NAVIGATION) && isGestureCircleToSearchEnabled(context)
+                    }) { triggerCircleToSearchC17() }
+                }
+                null
+            }
             log("Hooked C17 gesture-bar recognition: ${businessClass.name}")
         }.onFailure {
             installedHooks.remove(key)
@@ -334,30 +299,38 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:application-attach"
         if (!installedHooks.add(key)) return
         runCatching {
-            XposedHelpers.findAndHookMethod(
-                Application::class.java,
-                "attach",
-                arrayOf(Context::class.java),
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val context = param.args.firstOrNull() as? Context ?: return
-                        if (systemContext == null) {
-                            systemContext = context.applicationContext ?: context
-                        }
-                        sequenceOf(
-                            context.classLoader,
-                            param.thisObject?.javaClass?.classLoader,
-                            Thread.currentThread().contextClassLoader
-                        ).filterNotNull().distinct().forEach { classLoader ->
-                            hookSystemUiExperimentalRoutes(classLoader)
-                        }
-                    }
+            val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
+            XposedBridge.hookInterceptor(attach) { chain ->
+                val result = chain.proceed()
+                val context = chain.args.firstOrNull() as? Context ?: return@hookInterceptor result
+                if (systemContext == null) {
+                    systemContext = context.applicationContext ?: context
                 }
-            )
+                sequenceOf(
+                    context.classLoader,
+                    chain.thisObject?.javaClass?.classLoader,
+                    Thread.currentThread().contextClassLoader
+                ).filterNotNull().distinct().forEach { classLoader ->
+                    hookSystemUiExperimentalRoutes(classLoader)
+                }
+                result
+            }
         }.onFailure {
             installedHooks.remove(key)
             log("Failed to install SystemUI assistant retry", it)
         }
     }
+    internal inline fun <T> withExpRegion(enabled: Boolean, block: () -> T): T {
+        if (!enabled) return block()
+        val depth = (quickEntryExpDepth.get() ?: 0) + 1
+        quickEntryExpDepth.set(depth)
+        return try {
+            block()
+        } finally {
+            if (depth == 1) quickEntryExpDepth.remove() else quickEntryExpDepth.set(depth - 1)
+        }
+    }
+
     private val nativeAssistantRouteFrames = ThreadLocal<ArrayDeque<Boolean>>()
+    private val quickEntryExpDepth = ThreadLocal<Int>()
 }

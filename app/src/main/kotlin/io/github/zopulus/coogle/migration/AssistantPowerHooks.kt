@@ -6,20 +6,27 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
-import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
-import io.github.zopulus.coogle.migration.AssistantVoiceHooks.refreshLiveAssistantBinding
 import io.github.zopulus.coogle.migration.AssistantRuntime.SECURE_DISABLE_GOOGLE_ASSIST_POWER_WAKEUP
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_QUICK_TURN_ON_VOICE_ASSISTANT
 import io.github.zopulus.coogle.migration.AssistantRuntime.findContext
-import io.github.zopulus.coogle.migration.AssistantRuntime.resolveDefaultAssistant
-import io.github.zopulus.coogle.migration.AssistantRuntime.resolveCurrentUserId
-import io.github.zopulus.coogle.migration.AssistantRuntime.log
 import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
+import io.github.zopulus.coogle.migration.AssistantRuntime.log
+import io.github.zopulus.coogle.migration.AssistantRuntime.resolveCurrentUserId
+import io.github.zopulus.coogle.migration.AssistantRuntime.resolveDefaultAssistant
 import io.github.zopulus.coogle.migration.AssistantRuntime.systemContext
+import io.github.zopulus.coogle.migration.AssistantVoiceHooks.refreshLiveAssistantBinding
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
+import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
+import java.lang.reflect.Field
 
 internal object AssistantPowerHooks {
+    private class PowerFields(cls: Class<*>) {
+        val speechAssistForBreeno: Field = XposedHelpers.findField(cls, "mSpeechAsssistForBreeno")
+        val hasGoogleAssistant: Field = XposedHelpers.findField(cls, "mhasGoogleAssistant")
+        val currentUserId: Field = XposedHelpers.findField(cls, "mCurrentUserId")
+        val speechEnabledMap: Field = XposedHelpers.findField(cls, "mSpeechEnabledMap")
+    }
+
     /** Power-key assistant routing. */
     fun hookNativePowerLongPress(packageName: String, classLoader: ClassLoader) {
         val cls = XposedHelpers.findClassIfExists(
@@ -29,6 +36,7 @@ internal object AssistantPowerHooks {
         val key = "$packageName:native-power-long-press:${cls.name}"
         if (!installedHooks.add(key)) return
         runCatching {
+            val fields = PowerFields(cls)
             XposedBridge.atomic {
                 val targets = cls.declaredMethods
                     .filter { method ->
@@ -43,39 +51,29 @@ internal object AssistantPowerHooks {
                     }
                 check(targets.isNotEmpty()) { "C17 startSpeech(int, int, long) was not found" }
                 targets.forEach { method ->
-                    XposedBridge.hookMethod(
-                        method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                val source = param.thisObject ?: return
-                                val context = findContext(source) ?: return
-                                applyC17NativePowerConfiguration(source, context)
+                    XposedBridge.hookInterceptor(method) { chain ->
+                        chain.thisObject?.let { source ->
+                            findContext(source)?.let { context ->
+                                applyC17NativePowerConfiguration(fields, source, context)
                             }
-                        },
-                    )
+                        }
+                        chain.proceed()
+                    }
                 }
-                XposedBridge.hookAllMethods(
-                    cls,
-                    "isSpeechDisabled",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            val context = findContext(param.thisObject) ?: systemContext ?: return
-                            param.result = !isPowerAssistantEnabled(context)
-                        }
-                    },
-                )
-                XposedBridge.hookAllMethods(
-                    cls,
-                    "registerSettingsForOplusLocked",
-                    object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            val source = param.thisObject ?: return
-                            val context = findContext(source) ?: systemContext ?: return
-                            registerPowerSettingBridge(source, context)
-                            applyC17NativePowerConfiguration(source, context)
-                        }
-                    },
-                )
+                XposedBridge.hookAllInterceptors(cls, "isSpeechDisabled") { chain ->
+                    val context = findContext(chain.thisObject) ?: systemContext ?: return@hookAllInterceptors chain.proceed()
+                    !isPowerAssistantEnabled(context)
+                }
+                XposedBridge.hookAllInterceptors(cls, "registerSettingsForOplusLocked") { chain ->
+                    val result = chain.proceed()
+                    val source = chain.thisObject ?: return@hookAllInterceptors result
+                    val context = findContext(source) ?: systemContext ?: return@hookAllInterceptors result
+                    runCatching {
+                        registerPowerSettingBridge(fields, source, context)
+                        applyC17NativePowerConfiguration(fields, source, context)
+                    }.onFailure { log("Failed to register ColorOS 17 power setting bridge", it) }
+                    result
+                }
                 log("Hooked the ColorOS 17 native power-button assistant entry")
             }
         }.onFailure {
@@ -83,15 +81,12 @@ internal object AssistantPowerHooks {
             log("Failed to hook the ColorOS 17 native power-button assistant entry", it)
         }
     }
+
     @Suppress("UNCHECKED_CAST")
-    private fun applyC17NativePowerConfiguration(source: Any, context: Context) {
+    private fun applyC17NativePowerConfiguration(fields: PowerFields, source: Any, context: Context) {
         runCatching {
-            XposedHelpers.setObjectField(source, "mSpeechAsssistForBreeno", false)
-            XposedHelpers.setObjectField(
-                source,
-                "mhasGoogleAssistant",
-                resolveDefaultAssistant(context) != null,
-            )
+            fields.speechAssistForBreeno.setBoolean(source, false)
+            fields.hasGoogleAssistant.setBoolean(source, resolveDefaultAssistant(context) != null)
 
             // C17 EXP stores 0=enabled, 1=disabled and -1=not configured/show guide.
             // Keep those values unchanged so the stock startSpeech() state machine remains intact.
@@ -100,15 +95,15 @@ internal object AssistantPowerHooks {
                 SECURE_DISABLE_GOOGLE_ASSIST_POWER_WAKEUP,
                 -1,
             )
-            val currentUser = XposedHelpers.getObjectField(source, "mCurrentUserId") as? Int ?: 0
-            val enabledMap = XposedHelpers.getObjectField(source, "mSpeechEnabledMap")
-                as? MutableMap<Any?, Any?>
+            val currentUser = fields.currentUserId.get(source) as? Int ?: 0
+            val enabledMap = fields.speechEnabledMap.get(source) as? MutableMap<Any?, Any?>
             enabledMap?.set(currentUser, internationalPowerState)
         }.onFailure {
             log("Failed to select the ColorOS 17 native power assistant route", it)
         }
     }
-    private fun registerPowerSettingBridge(source: Any, context: Context) {
+
+    private fun registerPowerSettingBridge(fields: PowerFields, source: Any, context: Context) {
         if (powerSettingBridgeObservers != null) return
         synchronized(this) {
             if (powerSettingBridgeObservers != null) return
@@ -116,12 +111,12 @@ internal object AssistantPowerHooks {
             val handler = Handler(Looper.getMainLooper())
             val domesticObserver = object : ContentObserver(handler) {
                 override fun onChange(selfChange: Boolean) {
-                    syncPowerChoiceFromDomesticSetting(source, context)
+                    syncPowerChoiceFromDomesticSetting(fields, source, context)
                 }
             }
             val internationalObserver = object : ContentObserver(handler) {
                 override fun onChange(selfChange: Boolean) {
-                    syncPowerChoiceFromInternationalSetting(source, context)
+                    syncPowerChoiceFromInternationalSetting(fields, source, context)
                 }
             }
             resolver.registerContentObserver(
@@ -147,14 +142,15 @@ internal object AssistantPowerHooks {
                     -1,
                 ) == -1
             ) {
-                syncPowerChoiceFromDomesticSetting(source, context)
+                syncPowerChoiceFromDomesticSetting(fields, source, context)
             } else {
-                syncPowerChoiceFromInternationalSetting(source, context)
+                syncPowerChoiceFromInternationalSetting(fields, source, context)
             }
             log("Connected the ColorOS power-button UI to the international assistant setting")
         }
     }
-    private fun syncPowerChoiceFromDomesticSetting(source: Any, context: Context) {
+
+    private fun syncPowerChoiceFromDomesticSetting(fields: PowerFields, source: Any, context: Context) {
         val resolver = context.contentResolver
         val domesticValue = Settings.System.getInt(
             resolver,
@@ -177,12 +173,13 @@ internal object AssistantPowerHooks {
                 targetInternationalValue,
             )
         }
-        applyC17NativePowerConfiguration(source, context)
+        applyC17NativePowerConfiguration(fields, source, context)
         if (assistantEnabled && previousAssistantEnabled == false) {
             refreshLiveAssistantBinding(context, resolveCurrentUserId())
         }
     }
-    private fun syncPowerChoiceFromInternationalSetting(source: Any, context: Context) {
+
+    private fun syncPowerChoiceFromInternationalSetting(fields: PowerFields, source: Any, context: Context) {
         val resolver = context.contentResolver
         val internationalValue = Settings.Secure.getInt(
             resolver,
@@ -203,8 +200,9 @@ internal object AssistantPowerHooks {
                 targetDomesticValue,
             )
         }
-        applyC17NativePowerConfiguration(source, context)
+        applyC17NativePowerConfiguration(fields, source, context)
     }
+
     fun isPowerAssistantEnabled(context: Context?): Boolean {
         context ?: return false
         val resolver = context.contentResolver
@@ -222,6 +220,7 @@ internal object AssistantPowerHooks {
             ) != 0
         }
     }
+
     @Volatile
     private var powerSettingBridgeObservers: List<ContentObserver>? = null
     @Volatile

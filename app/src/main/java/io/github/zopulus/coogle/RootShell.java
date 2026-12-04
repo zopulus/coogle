@@ -12,13 +12,16 @@ final class RootShell {
     static final class Failure extends IOException {
         final Reason reason;
         Failure(Reason reason) {
-            super(switch (reason) {
-                case AUTHORIZATION -> "请在 KernelSU 中授予 Root 权限后重试。";
-                case UNAVAILABLE -> "未检测到可用的 Root 环境，请检查 KernelSU 是否正常运行。";
-                case TIMEOUT -> "操作超时，请重试。";
-                case EXECUTION -> "操作执行失败，请检查系统支持情况。";
-            });
+            super(reason.name());
             this.reason = reason;
+        }
+        int messageRes() {
+            return switch (reason) {
+                case AUTHORIZATION -> R.string.err_root_authorization;
+                case UNAVAILABLE -> R.string.err_root_unavailable;
+                case TIMEOUT -> R.string.err_root_timeout;
+                case EXECUTION -> R.string.err_root_execution;
+            };
         }
     }
     static boolean commandNotStarted(Throwable failure) {

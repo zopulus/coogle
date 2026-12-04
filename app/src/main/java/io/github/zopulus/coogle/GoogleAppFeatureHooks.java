@@ -12,10 +12,10 @@ final class GoogleAppFeatureHooks {
     private static final String IMAGE_PROPERTY = "ro.com.google.lens.oem_image_package";
     private static final String CAMERA = "com.oplus.camera";
 
-    static void install(HookInstaller hooks, ClassLoader loader) {
-        if (!cameraIntegrationEnabled() && !FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return;
-        int mark = hooks.mark();
-        try {
+    static void install(HookInstaller hooks, ClassLoader loader, boolean lensProcess) {
+        if ((!lensProcess || (!cameraIntegrationEnabled() && !imageIntegrationEnabled()))
+                && !FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return;
+        hooks.runAtomic("Google App feature declarations unavailable", () -> {
             Class<?> pm = HookInstaller.target(loader, "android.app.ApplicationPackageManager");
             boolean installed = false;
             for (Method method : pm.getDeclaredMethods()) {
@@ -27,8 +27,8 @@ final class GoogleAppFeatureHooks {
                 hooks.install(method, chain -> {
                     String name = (String) chain.getArg(0);
                     boolean enabled = name != null && switch (name) {
-                        case CAMERA_INTEGRATION -> cameraIntegrationEnabled();
-                        case IMAGE_INTEGRATION -> FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
+                        case CAMERA_INTEGRATION -> lensProcess && cameraIntegrationEnabled();
+                        case IMAGE_INTEGRATION -> lensProcess && imageIntegrationEnabled();
                         case GEMINI_POWER_MENU -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION);
                         default -> false;
                     };
@@ -38,49 +38,46 @@ final class GoogleAppFeatureHooks {
                 installed = true;
             }
             if (!installed) throw new NoSuchMethodException("Google feature query missing");
-            Method property = HookInstaller.target(loader, "android.os.SystemProperties").getDeclaredMethod("get", String.class, String.class);
-            hooks.install(property, chain -> {
-                Object original = chain.proceed();
-                Object name = chain.getArg(0);
-                if (IMAGE_PROPERTY.equals(name)) return galleryPackages((String) original);
-                if (!CAMERA_PROPERTY.equals(name)) return original;
-                boolean cameraEnabled = FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
-                boolean shortcutEnabled = FeatureConfig.enabled(FeaturePolicy.ACTION_BUTTON_LENS);
-                if (!cameraEnabled && !shortcutEnabled) return original;
-                String value = (String) original;
-                if (cameraEnabled) value = append(value, CAMERA);
-                if (shortcutEnabled) value = append(value, ActionButtonLensBinding.PACKAGE);
-                return value;
-            });
+            if (lensProcess) {
+                Method property = HookInstaller.target(loader, "android.os.SystemProperties").getDeclaredMethod("get", String.class, String.class);
+                hooks.install(property, chain -> {
+                    Object name = chain.getArg(0);
+                    if (!IMAGE_PROPERTY.equals(name) && !CAMERA_PROPERTY.equals(name)) return chain.proceed();
+                    Object original = chain.proceed();
+                    if (IMAGE_PROPERTY.equals(name))
+                        return FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS) ? append((String) original, GALLERY) : original;
+                    boolean cameraEnabled = FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
+                    boolean shortcutEnabled = FeatureConfig.enabled(FeaturePolicy.ACTION_BUTTON_LENS);
+                    if (!cameraEnabled && !shortcutEnabled) return original;
+                    String value = (String) original;
+                    if (cameraEnabled) value = append(value, CAMERA);
+                    if (shortcutEnabled) value = append(value, ActionButtonLensBinding.PACKAGE);
+                    return value;
+                });
+            }
             hooks.info("Google App feature declarations installed");
-        } catch (Throwable failure) {
-            hooks.unhookSince(mark);
-            hooks.error("Google App feature declarations unavailable", failure);
-        }
+        });
     }
 
     static void installGallery(HookInstaller hooks, ClassLoader loader) {
         if (!FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) return;
-        int mark = hooks.mark();
-        try {
+        hooks.runAtomic("Gallery Lens native image integration unavailable", () -> {
             Class<?> properties = HookInstaller.target(loader, "android.os.SystemProperties");
             for (Method getter : new Method[] {
                     properties.getDeclaredMethod("get", String.class),
                     properties.getDeclaredMethod("get", String.class, String.class) }) {
                 hooks.install(getter, chain -> {
                     Object original = chain.proceed();
-                    return IMAGE_PROPERTY.equals(chain.getArg(0)) ? galleryPackages((String) original) : original;
+                    return IMAGE_PROPERTY.equals(chain.getArg(0)) && FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)
+                            ? append((String) original, GALLERY) : original;
                 });
             }
             hooks.info("Gallery Lens native image integration declared");
-        } catch (Throwable failure) {
-            hooks.unhookSince(mark);
-            hooks.error("Gallery Lens native image integration unavailable", failure);
-        }
+        });
     }
 
-    private static String galleryPackages(String original) {
-        return FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS) ? append(original, GALLERY) : original;
+    private static boolean imageIntegrationEnabled() {
+        return FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
     }
 
     private static boolean cameraIntegrationEnabled() {

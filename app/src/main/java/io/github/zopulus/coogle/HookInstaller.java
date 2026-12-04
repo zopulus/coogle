@@ -10,17 +10,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class HookInstaller {
+    @FunctionalInterface
+    interface InstallAction {
+        void run() throws Throwable;
+    }
+
     private static final String TAG = "AssistantBridge";
     private final XposedModule module;
-    private final List<XposedInterface.HookHandle> handles = new ArrayList<>();
+    private final ThreadLocal<List<XposedInterface.HookHandle>> rollback = new ThreadLocal<>();
 
     HookInstaller(XposedModule module) { this.module = module; }
-
-    int mark() { return handles.size(); }
-
-    XposedInterface.HookHandle untracked(Executable method, XposedInterface.Hooker hooker) {
-        return module.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE).intercept(hooker);
-    }
 
     boolean deoptimize(Executable method) { return module.deoptimize(method); }
 
@@ -38,13 +37,27 @@ final class HookInstaller {
 
     void install(Executable method, XposedInterface.Hooker hooker) {
         method.setAccessible(true);
-        handles.add(untracked(method, hooker));
+        XposedInterface.HookHandle handle = module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(hooker);
+        List<XposedInterface.HookHandle> active = rollback.get();
+        if (active != null) active.add(handle);
     }
 
-    void unhookSince(int firstHandle) {
-        for (int i = handles.size() - 1; i >= firstHandle; i--) {
-            try { handles.get(i).unhook(); } catch (Throwable ignored) { }
-            handles.remove(i);
+    void runAtomic(String errorMessage, InstallAction action) {
+        List<XposedInterface.HookHandle> parent = rollback.get();
+        List<XposedInterface.HookHandle> installed = new ArrayList<>();
+        rollback.set(installed);
+        try {
+            action.run();
+            if (parent != null) parent.addAll(installed);
+        } catch (Throwable failure) {
+            for (int i = installed.size() - 1; i >= 0; i--) {
+                try { installed.get(i).unhook(); } catch (Throwable ignored) { }
+            }
+            error(errorMessage, failure);
+        } finally {
+            if (parent == null) rollback.remove(); else rollback.set(parent);
         }
     }
 
@@ -59,13 +72,10 @@ final class HookInstaller {
     }
 
     void info(String message) {
-        Log.i(TAG, message);
         module.log(Log.INFO, TAG, message);
     }
 
     void error(String message, Throwable error) {
-        Log.e(TAG, message, error);
         module.log(Log.ERROR, TAG, message, error);
     }
-
 }

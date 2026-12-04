@@ -1,14 +1,17 @@
 // Derived from MiToverG422/ONextBox, commit 1ce6ad3559c9c6ba33f8d8179b1ede55198961e2. GPL-3.0. See LICENSE and NOTICE.txt.
 package io.github.zopulus.coogle.migration
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookContextualSearchSystemFeature
 import io.github.zopulus.coogle.migration.AssistantRuntime.LAUNCHER_PACKAGE
@@ -18,10 +21,11 @@ import io.github.zopulus.coogle.migration.AssistantRuntime.isGestureCornerAssist
 import io.github.zopulus.coogle.migration.AssistantRuntime.log
 import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
 
+@SuppressLint("StaticFieldLeak")
 internal object AssistantLauncherHooks {
     /** Launcher gesture-bar assistant routing. */
     fun hookLauncher(classLoader: ClassLoader) {
-        if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
+        if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return
         hookContextualSearchSystemFeature(LAUNCHER_PACKAGE, classLoader)
         hookLauncherAssistantAvailability(classLoader)
 
@@ -33,17 +37,9 @@ internal object AssistantLauncherHooks {
         if (!installedHooks.add(key)) return
         runCatching {
             // NavigationHooks owns the Circle to Search gates and their caller deoptimization.
-            XposedBridge.hookAllMethods(
-                featureClass,
-                "isSupportGemini",
-                object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
-                            param.result = true
-                        }
-                    }
-                },
-            )
+            XposedBridge.hookAllInterceptors(featureClass, "isSupportGemini") { chain ->
+                if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true else chain.proceed()
+            }
             log("Enabled the ColorOS 17 launcher Gemini feature gate")
         }.onFailure {
             installedHooks.remove(key)
@@ -77,30 +73,50 @@ internal object AssistantLauncherHooks {
         availabilityObserver = observer
     }
 
+    private fun findCallbacks(service: Class<*>): List<Method> {
+        val candidates = LinkedHashSet<Class<*>>()
+        candidates += service
+        candidates += service.declaredClasses
+        // Recent launchers move the Binder proxy out of the service's nested classes.
+        for (field in service.declaredFields) {
+            if (!Modifier.isStatic(field.modifiers)) candidates += field.type
+        }
+        return buildList {
+            for (candidate in candidates) {
+                for (method in candidate.declaredMethods) {
+                    if (method.name == "onAssistantAvailable" &&
+                        method.returnType == Void.TYPE &&
+                        !Modifier.isStatic(method.modifiers) &&
+                        !Modifier.isAbstract(method.modifiers) &&
+                        !Modifier.isNative(method.modifiers) &&
+                        method.parameterTypes.contentEquals(arrayOf( java.lang.Boolean.TYPE, java.lang.Boolean.TYPE ))
+                    ) add(method)
+                }
+            }
+        }
+    }
+
     private fun hookLauncherAssistantAvailability(classLoader: ClassLoader) {
         val serviceClass = XposedHelpers.findClassIfExists(
             "com.android.quickstep.TouchInteractionService",
             classLoader,
         ) ?: return
-        LauncherAssistantBinding.findCallbacks(serviceClass)
+        findCallbacks(serviceClass)
             .forEach { method ->
                 val key = "launcher:assistant-available:${method.toGenericString()}"
                 if (!installedHooks.add(key)) return@forEach
                 runCatching {
-                    XposedBridge.hookMethod(
-                        method,
-                        object : XC_MethodHook() {
-                            override fun beforeHookedMethod(param: MethodHookParam) {
-                                if (!LspConfig.isAssistantNativeCircleEnabledXposed()) return
-                                val context = availabilityContext ?: findContext(param.thisObject) ?: return
-                                availabilityContext = context.applicationContext ?: context
-                                param.args[0] = isGestureCornerAssistantEnabled(context) &&
-                                    resolveDefaultAssistant(context) != null
-                                observeCornerAvailability(context, param.thisObject ?: return, method,
-                                    param.args[1] as Boolean)
-                            }
-                        },
-                    )
+                    XposedBridge.hookInterceptor(method) { chain ->
+                        if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return@hookInterceptor chain.proceed()
+                        val receiver = chain.thisObject ?: return@hookInterceptor chain.proceed()
+                        val context = availabilityContext ?: findContext(receiver) ?: return@hookInterceptor chain.proceed()
+                        availabilityContext = context.applicationContext ?: context
+                        val longPressAvailable = chain.getArg(1) as Boolean
+                        val cornerAvailable = isGestureCornerAssistantEnabled(context) &&
+                            resolveDefaultAssistant(context) != null
+                        observeCornerAvailability(context, receiver, method, longPressAvailable)
+                        chain.proceed(arrayOf(cornerAvailable, longPressAvailable))
+                    }
                     log("Restored the C17 launcher corner-assistant availability signal")
                 }.onFailure {
                     installedHooks.remove(key)

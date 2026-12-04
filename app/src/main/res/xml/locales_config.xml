@@ -1,0 +1,5 @@
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android"
+    android:defaultLocale="en-US">
+    <locale android:name="en-US" />
+    <locale android:name="zh-CN" />
+</locale-config>

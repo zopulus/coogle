@@ -1,2 +1,2 @@
--keep class io.github.zopulus.coogle.CoogleModule { *; }
+-keep class io.github.zopulus.coogle.CoogleModule { public <init>(); }
 

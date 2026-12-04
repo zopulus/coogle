@@ -8,7 +8,7 @@
         <package android:name="com.google.android.apps.walletnfcrel" />
         <package android:name="com.google.android.gms" />
     </queries>
-    <application android:label="Coogle" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:description="@string/module_description" android:allowBackup="false" android:supportsRtl="true">
+    <application android:label="Coogle" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:theme="@style/AppTheme" android:description="@string/module_description" android:localeConfig="@xml/locales_config" android:allowBackup="false" android:supportsRtl="true" android:enableOnBackInvokedCallback="true">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -23,5 +23,8 @@
         </activity-alias>
         <provider android:name="io.github.libxposed.service.XposedProvider" tools:node="remove" />
         <provider android:name="io.github.libxposed.service.CoogleXposedProvider" android:authorities="io.github.zopulus.coogle.XposedService" android:exported="true" />
+        <provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" android:exported="false" tools:node="merge" tools:ignore="MissingClass">
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+        </provider>
     </application>
 </manifest>

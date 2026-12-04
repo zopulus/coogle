@@ -3,6 +3,7 @@ package io.github.zopulus.coogle;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.HashSet;
 import java.util.List;
 
 /** Bind only the inspected firmware's native observer predicates; do not cache their values. */
@@ -26,7 +27,7 @@ final class GateBinding {
     static GateBinding bind(Field holder, List<Method> predicates) throws ReflectiveOperationException {
         Class<?> navigation = holder.getDeclaringClass();
         if (!Modifier.isStatic(holder.getModifiers()) || predicates.size() != 3
-                || predicates.stream().distinct().count() != 3) throw new NoSuchFieldException("Invalid native observer holder");
+                || new HashSet<>(predicates).size() != 3) throw new NoSuchFieldException("Invalid native observer holder");
         for (Method method : predicates) {
             if (method.getDeclaringClass() != navigation || method.getParameterCount() != 0
                     || method.getReturnType() != boolean.class || Modifier.isStatic(method.getModifiers()))

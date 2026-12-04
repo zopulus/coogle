@@ -48,30 +48,36 @@ final class SettingsConnection {
     static synchronized void requestScopes(String feature) {
         XposedService current = service;
         if (current == null) return;
-        List<String> required = FeatureScopes.required(feature);
-        scopes.ensure(new ScopeRequests.Service() {
-            public List<String> scope() { return current.getScope(); }
-            public void request(List<String> packages, java.util.function.Consumer<String> completion) {
-                current.requestScope(packages, new XposedService.OnScopeEventListener() {
-                    @Override public void onScopeRequestApproved(List<String> approved) { completion.accept(null); }
-                    @Override public void onScopeRequestFailed(String message) {
-                        completion.accept("作用域请求未完成，请在 LSPosed 中手动勾选对应应用后重试。");
-                    }
-                });
-            }
-        }, required, message -> scopeResult(current, feature, message));
+        scopes.ensure(current, FeatureScopes.required(feature), errorRes -> scopeResult(current, feature, errorRes));
         MainActivity target = activity.get();
         if (target != null) target.onScopePending(scopes.pending());
     }
 
-    private static void scopeResult(XposedService source, String feature, String message) {
+    static synchronized void requestPackageScopes(List<String> packages) {
+        XposedService current = service;
+        if (current == null || packages == null || packages.isEmpty()) return;
+        scopes.ensure(current, packages, errorRes -> scopeResult(current, null, errorRes));
+        MainActivity target = activity.get();
+        if (target != null) target.onScopePending(scopes.pending());
+    }
+
+    static synchronized java.util.Set<String> grantedScopes() {
+        if (service == null) return null;
+        try {
+            return java.util.Set.copyOf(service.getScope());
+        } catch (RuntimeException failure) {
+            return null;
+        }
+    }
+
+    private static void scopeResult(XposedService source, String feature, Integer errorRes) {
         // Never acquire the connection lock from a Binder callback holding the request lock.
         main.post(() -> {
             synchronized (SettingsConnection.class) {
                 MainActivity target = activity.get();
                 if (service != source || target == null || target.isDestroyed()) return;
                 target.onScopePending(false);
-                target.onScopeResult(feature, message);
+                target.onScopeResult(feature, errorRes);
             }
         });
     }
@@ -80,7 +86,7 @@ final class SettingsConnection {
         if (activity.get() == value) activity.clear();
     }
     static synchronized List<String> currentScope() throws java.io.IOException {
-        if (service == null) throw new java.io.IOException("请先激活 Coogle 并连接 LSPosed。");
+        if (service == null) throw new UserException(R.string.err_lsposed_not_connected);
         return service.getScope();
     }
     private SettingsConnection() { }

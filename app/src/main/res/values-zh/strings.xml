@@ -1,0 +1,168 @@
+<resources>
+    <string name="module_description">让国行版 ColorOS 更加 Google，仅适配 ColorOS 17</string>
+    <string name="app_subtitle">让国行版 ColorOS 更加 Google</string>
+    <string name="lens_settings_title">Google 智能镜头</string>
+    <string name="tab_home">主页</string>
+    <string name="tab_features">功能</string>
+    <string name="tab_settings">设置</string>
+    <string name="action_restart_scopes">重启作用域</string>
+    <string name="action_grant_scopes">补全</string>
+
+    <string name="status_active">已激活</string>
+    <string name="status_inactive">未激活</string>
+    <string name="status_connecting">正在连接…</string>
+    <string name="status_version">版本 %1$s</string>
+    <string name="status_inactive_hint">请在 LSPosed 中启用模块并勾选推荐作用域</string>
+    <string name="summary_missing_scopes">缺少作用域：%1$s</string>
+    <string name="scope_list_separator">、</string>
+    <string name="scope_name_system">系统框架</string>
+    <string name="scope_name_systemui">系统界面</string>
+    <string name="scope_name_launcher">系统桌面</string>
+    <string name="scope_name_settings">设置</string>
+    <string name="scope_name_gallery">相册</string>
+    <string name="scope_name_camera">相机</string>
+    <string name="scope_name_gesture">手势体感</string>
+    <string name="scope_name_wirelesssettings">连接与共享</string>
+    <string name="scope_name_wallpapers">壁纸与个性化</string>
+
+    <string name="pref_companion_title">附属模块</string>
+    <string name="companion_checking">正在检测…</string>
+    <string name="companion_unknown">尚未检测</string>
+    <string name="companion_missing">未安装</string>
+    <string name="companion_disabled">已安装，未启用</string>
+    <string name="companion_update_required">有可用更新</string>
+    <string name="companion_ready">已安装并启用</string>
+    <string name="companion_pending">已安装，重启设备生效</string>
+    <string name="companion_check_failed">检测失败：%1$s</string>
+
+    <string name="home_system">系统版本</string>
+    <string name="home_device">设备</string>
+    <string name="home_architecture">系统架构</string>
+    <string name="home_unknown">未知</string>
+    <string name="home_android_version">%1$s (API %2$d)</string>
+    <string name="home_abi_page_size">%1$s (%2$dK)</string>
+    <string name="home_features_overview_title">功能预览</string>
+    <string name="home_features_overview_summary">已启用 %1$d / %2$d 项功能</string>
+    <string name="pref_default_assistant_title">默认数字助理</string>
+    <string name="assistant_loading">读取中…</string>
+    <string name="assistant_none">未选择</string>
+    <string name="assistant_current">%1$s</string>
+    <string name="assistant_tap_to_view">点击查看当前选择</string>
+    <string name="pref_hey_google_summary">补全系统级 Voice Match 功能</string>
+    <string name="pref_hey_google_summary_need_companion">补全系统级 Voice Match 功能，需先安装附属模块</string>
+
+    <string name="group_assistant_search">助理与搜索</string>
+    <string name="group_other_features">其他功能</string>
+    <string name="pref_navigation_title">系统导航方式</string>
+    <string name="pref_navigation_summary">补全设置中的导航方式</string>
+    <string name="pref_navigation_summary_need_companion">补全设置中的导航方式，实时翻译需安装附属模块</string>
+    <string name="pref_search_bar_title">Google 搜索框</string>
+    <string name="pref_search_bar_summary">在桌面底部显示 Google 搜索框</string>
+    <string name="pref_wallet_title">Google 钱包</string>
+    <string name="pref_wallet_summary">息屏时双击电源键呼出 Google 钱包</string>
+    <string name="pref_android_auto_title">Android Auto</string>
+    <string name="pref_android_auto_summary">补全特权权限与连接与共享入口</string>
+    <string name="pref_android_auto_summary_need_companion">补全特权权限与连接与共享入口，需先安装附属模块</string>
+    <string name="pref_quick_entries_title">快捷入口与控制中心</string>
+    <string name="pref_quick_entries_summary">补全锁屏快捷入口与下拉控制中心的原生开关</string>
+    <string name="pref_gms_title">移除 GMS 使用限制</string>
+    <string name="pref_gms_summary">移除国行 GMS 限制标记</string>
+    <string name="pref_google_entry_title">设置底部显示 Google</string>
+    <string name="pref_google_entry_summary">强制显示设置底部 Google 入口</string>
+
+    <string name="group_other_settings">其他设置</string>
+    <string name="group_appearance">外观与入口</string>
+    <string name="pref_restart_scopes_summary">关闭已勾选的作用域应用以重载配置</string>
+    <string name="pref_ui_style_title">界面风格</string>
+    <string name="pref_ui_style_summary">选择应用的界面风格</string>
+    <string name="pref_hide_icon_title">隐藏桌面图标</string>
+    <string name="pref_hide_icon_summary">隐藏后，可从 LSPosed 中打开</string>
+    <string name="pref_about_title">关于 Coogle</string>
+
+    <string name="pref_lens_talk_title">补全说话和创建</string>
+    <string name="pref_lens_talk_summary">启用智能镜头中的「说话」和「创建」</string>
+    <string name="pref_action_lens_title">快捷键智能镜头</string>
+    <string name="pref_action_lens_summary">将快捷键中的「AI 拍一拍」替换为智能镜头</string>
+    <string name="pref_gallery_lens_title">相机相册智能镜头</string>
+    <string name="pref_gallery_lens_summary">启用相机和相册的智能镜头</string>
+
+    <string name="saving_ellipsis">正在保存…</string>
+    <string name="loading_installing_companion">正在安装附属模块…</string>
+    <string name="loading_restarting_scopes">正在重启作用域…</string>
+    <string name="a11y_state_saving">正在保存</string>
+    <string name="a11y_state_on">已开启</string>
+    <string name="a11y_state_off">已关闭</string>
+    <string name="a11y_state_loading">正在读取</string>
+    <string name="a11y_title_summary">%1$s，%2$s</string>
+
+    <string name="dialog_companion_title">附属模块</string>
+    <string name="dialog_restart_title">重启作用域</string>
+    <string name="dialog_installed_title">安装完成</string>
+    <string name="dialog_hide_icon_title">隐藏桌面图标？</string>
+    <string name="dialog_root_required_title">需要 Root 授权</string>
+    <string name="dialog_failed_title">操作未完成</string>
+
+    <string name="dialog_companion_message">当前状态：%1$s\n\n附属模块安装至 KernelSU，提供 Google 与 Android Auto 系统化、系统级 Voice Match 组件与圈定即搜实时翻译支持，安装后重启设备生效。</string>
+    <string name="dialog_restart_message">重启目标作用域会关闭 LSPosed 中已勾选的应用，系统界面可能短暂重载。之后请重新打开对应应用。\n\n系统框架及 Hey Google 组件配置需要重启设备才能生效。操作会请求 Root 授权。</string>
+    <string name="dialog_installed_disabled">附属模块已安装，但尚未启用。请在 KernelSU 中启用附属模块后重启设备。</string>
+    <string name="dialog_installed_hey_google">附属模块已安装，请重启设备完成挂载，再在 Google 设置中开启 Voice Match。</string>
+    <string name="dialog_installed_default">附属模块已安装，请重启设备完成挂载。</string>
+    <string name="dialog_hide_icon_message">隐藏后，仍可从 LSPosed 的 Coogle 模块设置入口打开应用。</string>
+
+    <string name="dialog_confirm_install_companion">安装</string>
+    <string name="dialog_confirm_update_companion">更新</string>
+    <string name="dialog_confirm_reinstall_companion">重新安装</string>
+    <string name="dialog_confirm_restart_scopes">重启目标作用域</string>
+    <string name="dialog_confirm_hide">隐藏</string>
+    <string name="dialog_confirm_ok">知道了</string>
+    <string name="dialog_dismiss_cancel">取消</string>
+
+    <string name="toast_scopes_restarted">作用域已重启，请重新打开对应应用。</string>
+    <string name="toast_scopes_granted">所需作用域已补全。</string>
+    <string name="toast_companion_reboot_needed">已同步至附属模块，重启设备后生效。</string>
+
+    <string name="err_save_uncommitted">配置未保存，请检查 LSPosed 连接。</string>
+    <string name="err_save_failed">配置保存失败，请重试。</string>
+    <string name="err_companion_status_check">无法读取附属模块状态，请检查系统支持情况。</string>
+    <string name="err_companion_status">无法读取附属模块状态。</string>
+    <string name="err_companion_install_failed">附属模块安装失败，请检查 KernelSU 是否正常运行。</string>
+    <string name="err_companion_required">请先安装并启用新版附属模块。</string>
+    <string name="err_android_auto_not_installed">请先安装完整版 Android Auto 应用。</string>
+    <string name="err_restart_scopes_failed">无法重启作用域，请检查系统支持情况。</string>
+    <string name="err_open_assistant_failed">无法打开系统语音助理选择页面。</string>
+    <string name="err_launcher_icon_failed">无法修改桌面图标状态。</string>
+    <string name="err_open_repo_failed">请使用浏览器打开 github.com/zopulus/coogle。</string>
+
+    <string name="err_root_authorization">请在 KernelSU 中授予 Root 权限后重试。</string>
+    <string name="err_root_unavailable">未检测到可用的 Root 环境，请检查 KernelSU 是否正常运行。</string>
+    <string name="err_root_timeout">操作超时，请重试。</string>
+    <string name="err_root_execution">操作执行失败，请检查系统支持情况。</string>
+
+    <string name="err_scope_request_incomplete">作用域请求未完成，请在 LSPosed 中手动勾选对应应用后重试。</string>
+    <string name="err_scope_request_failed">无法请求作用域，请检查 LSPosed 连接并手动勾选对应应用。</string>
+    <string name="err_scope_not_all_approved">所需作用域未全部批准，请在 LSPosed 中勾选对应应用后重试。</string>
+    <string name="err_scope_verify_failed">无法确认作用域，请检查 LSPosed 连接后重试。</string>
+    <string name="err_scope_invalid_package">作用域包名无效，未执行重启。</string>
+    <string name="err_scope_no_app_targets">没有应用作用域可重启。系统框架作用域需要重启设备。</string>
+    <string name="err_lsposed_not_connected">请先激活 Coogle 并连接 LSPosed。</string>
+
+    <string name="err_wallet_gesture_invalid">原生钱包手势配置无效，未更改系统设置。</string>
+    <string name="err_wallet_backup_failed">原生钱包手势的原设置未保存，未完成操作。</string>
+    <string name="err_wallet_gesture_not_applied">原生钱包手势配置未生效，已尝试恢复原设置。</string>
+    <string name="err_wallet_mode_unavailable">无法读取系统原生双击模式，未更改手势设置。</string>
+    <string name="err_wallet_mode_unsupported">当前系统不支持原生双击钱包模式，未更改手势设置。</string>
+    <string name="err_wallet_flags_unavailable">无法读取原生钱包支持标志，未更改手势设置。</string>
+    <string name="err_wallet_flags_disabled">当前系统未启用原生双击钱包支持，未更改手势设置。</string>
+    <string name="err_wallet_read_failed">原生钱包手势配置读取失败。</string>
+    <string name="err_wallet_default_read_failed">无法读取系统默认付款应用，未更改付款设置。</string>
+    <string name="err_wallet_not_installed">请先安装并启用 Google 钱包。</string>
+    <string name="err_wallet_nfc_unsupported">当前设备不支持 NFC 付款。</string>
+    <string name="err_wallet_role_read_failed">无法读取系统默认钱包，未更改付款设置。</string>
+    <string name="err_wallet_multiple_services">存在多个 Google 付款服务，请先在系统 NFC 设置中选择 Google 付款应用。</string>
+    <string name="err_wallet_service_missing">未找到 Google 付款服务，请完成 Google 钱包的初始化。</string>
+    <string name="err_wallet_default_not_applied">默认付款应用设置未生效，请检查 Google 钱包与系统 NFC 设置。</string>
+    <string name="err_wallet_restore_toggle_failed">无法恢复钱包开关配置。</string>
+
+    <string name="action_lens_label">智能镜头</string>
+    <string name="action_lens_hint">长按使用智能镜头</string>
+</resources>

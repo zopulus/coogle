@@ -5,6 +5,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -47,7 +48,7 @@ final class SearchBarBinding {
                     || method.getReturnType() != (i == 1 ? boolean.class : void.class)
                     || !List.of(method.getParameterTypes()).equals(i == 1 ? List.of() : List.of(Context.class))) return null;
         }
-        if (methods.subList(0, 4).stream().distinct().count() != 4 || fields.stream().distinct().count() != 3) return null;
+        if (new HashSet<>(methods.subList(0, 4)).size() != 4 || new HashSet<>(fields).size() != 3) return null;
         for (Field field : fields) {
             if (field.getDeclaringClass() != owner || field.getType() != boolean.class
                     || !Modifier.isStatic(field.getModifiers()) || Modifier.isFinal(field.getModifiers())) return null;

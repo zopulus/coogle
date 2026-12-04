@@ -6,75 +6,99 @@ import java.io.IOException;
 
 /** Coordinates root configuration and LSPosed preferences across Activity instances. */
 final class CompanionSettings {
-    interface Support {
-        String check() throws Exception;
-        String set(boolean enabled) throws Exception;
-        void install(Context context) throws Exception;
-    }
-    static final CompanionSettings INSTANCE = new CompanionSettings(new Support() {
-        public String check() throws Exception { return CompanionInstaller.check(); }
-        public String set(boolean enabled) throws Exception { return CompanionInstaller.setHeyGoogle(enabled); }
-        public void install(Context context) throws Exception { CompanionInstaller.install(context); }
-    });
-    private final Support support;
-    CompanionSettings(Support support) { this.support = support; }
+    static final CompanionSettings INSTANCE = new CompanionSettings();
+    private CompanionSettings() {}
 
-    synchronized String save(SharedPreferences settings, boolean enabled) throws Exception {
-        return save(settings, enabled, false);
+    synchronized String save(SharedPreferences settings, String key, boolean enabled) throws Exception {
+        if (!FeaturePolicy.requiresCompanion(key)) throw new IllegalArgumentException(key);
+        boolean hey = FeaturePolicy.HEY_GOOGLE.equals(key) ? enabled : requested(settings, FeaturePolicy.HEY_GOOGLE);
+        boolean auto = FeaturePolicy.ANDROID_AUTO.equals(key) ? enabled : requested(settings, FeaturePolicy.ANDROID_AUTO);
+        return saveAll(settings, hey, auto, false);
     }
 
-    private String save(SharedPreferences settings, boolean enabled, boolean installing) throws Exception {
-        boolean previous = requested(settings);
+    private String saveAll(SharedPreferences settings, boolean hey, boolean auto, boolean installing) throws Exception {
+        boolean previousHey = requested(settings, FeaturePolicy.HEY_GOOGLE);
+        boolean previousAuto = requested(settings, FeaturePolicy.ANDROID_AUTO);
         boolean previousReady = settings.getBoolean("companion_ready", false);
         boolean previousKnown = settings.getBoolean("companion_known", false);
         try {
-            String state = support.set(enabled);
+            String state;
+            try {
+                state = CompanionInstaller.setFeatures(hey, auto);
+            } catch (UserException missingAuto) {
+                if (installing && auto && missingAuto.messageRes == R.string.err_android_auto_not_installed) {
+                    auto = false;
+                    state = CompanionInstaller.setFeatures(hey, false);
+                } else {
+                    throw missingAuto;
+                }
+            }
             boolean ready = installed(state);
             boolean known = !"MISSING".equals(state);
-            if (enabled && !ready && !(installing && "DISABLED".equals(state)))
-                throw new IOException("请先安装并启用新版附属模块。");
-            if (enabled != previous || ready != previousReady || known != previousKnown)
-                commit(settings.edit().putBoolean(FeaturePolicy.HEY_GOOGLE, enabled)
-                        .putBoolean("companion_ready", ready).putBoolean("companion_known", known));
+            if ((hey || auto) && !ready && !(installing && "DISABLED".equals(state)))
+                throw new UserException(R.string.err_companion_required);
+            if (hey != previousHey || auto != previousAuto || ready != previousReady || known != previousKnown)
+                commit(settings.edit()
+                        .putBoolean(FeaturePolicy.HEY_GOOGLE, hey)
+                        .putBoolean(FeaturePolicy.ANDROID_AUTO, auto)
+                        .putBoolean("companion_ready", ready)
+                        .putBoolean("companion_known", known));
             return state;
         } catch (Exception failure) {
             // No privileged command ran when the root handshake could not complete.
             if (RootShell.commandNotStarted(failure)) throw failure;
             try {
                 // A failed commit may already have changed the preferences' memory view.
-                if (requested(settings) != previous || settings.getBoolean("companion_ready", false) != previousReady
+                if (requested(settings, FeaturePolicy.HEY_GOOGLE) != previousHey
+                        || requested(settings, FeaturePolicy.ANDROID_AUTO) != previousAuto
+                        || settings.getBoolean("companion_ready", false) != previousReady
                         || settings.getBoolean("companion_known", false) != previousKnown)
-                    commit(settings.edit().putBoolean(FeaturePolicy.HEY_GOOGLE, previous)
-                            .putBoolean("companion_ready", previousReady).putBoolean("companion_known", previousKnown));
+                    commit(settings.edit()
+                            .putBoolean(FeaturePolicy.HEY_GOOGLE, previousHey)
+                            .putBoolean(FeaturePolicy.ANDROID_AUTO, previousAuto)
+                            .putBoolean("companion_ready", previousReady)
+                            .putBoolean("companion_known", previousKnown));
             } catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
-            try { support.set(previous); }
+            try { CompanionInstaller.setFeatures(previousHey, previousAuto); }
             catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             throw failure;
         }
     }
 
     synchronized String refresh(SharedPreferences settings) throws Exception {
-        String state = support.check();
+        CompanionInstaller.CheckResult result = CompanionInstaller.checkResult();
+        String state = result.state();
         boolean ready = installed(state), known = !"MISSING".equals(state);
-        if (settings.getBoolean("companion_ready", false) != ready || settings.getBoolean("companion_known", false) != known)
-            commit(settings.edit().putBoolean("companion_ready", ready).putBoolean("companion_known", known));
-        // Detection does not rewrite the user's choice or root configuration.
+        boolean clearStaleAuto = ready && requested(settings, FeaturePolicy.ANDROID_AUTO) && !result.autoConfigured();
+        if (settings.getBoolean("companion_ready", false) != ready
+                || settings.getBoolean("companion_known", false) != known
+                || clearStaleAuto) {
+            SharedPreferences.Editor editor = settings.edit()
+                    .putBoolean("companion_ready", ready)
+                    .putBoolean("companion_known", known);
+            if (clearStaleAuto) editor.putBoolean(FeaturePolicy.ANDROID_AUTO, false);
+            commit(editor);
+        }
         return state;
     }
 
     synchronized String install(Context context, SharedPreferences settings) throws Exception {
-        boolean enabled = requested(settings);
-        support.install(context);
-        return save(settings, enabled, true);
+        boolean hey = requested(settings, FeaturePolicy.HEY_GOOGLE);
+        boolean auto = requested(settings, FeaturePolicy.ANDROID_AUTO);
+        CompanionInstaller.install(context);
+        return saveAll(settings, hey, auto, true);
     }
     static boolean shouldCheck(SharedPreferences settings) {
-        return requested(settings) || settings.getBoolean("companion_ready", false) || settings.getBoolean("companion_known", false);
+        return requested(settings, FeaturePolicy.HEY_GOOGLE)
+                || requested(settings, FeaturePolicy.ANDROID_AUTO)
+                || settings.getBoolean("companion_ready", false)
+                || settings.getBoolean("companion_known", false);
     }
-    private static boolean requested(SharedPreferences settings) {
-        return settings.getBoolean(FeaturePolicy.HEY_GOOGLE, FeaturePolicy.defaultValue(FeaturePolicy.HEY_GOOGLE));
+    private static boolean requested(SharedPreferences settings, String key) {
+        return settings.getBoolean(key, FeaturePolicy.defaultValue(key));
     }
     private static boolean installed(String state) { return "READY".equals(state) || "PENDING".equals(state); }
     private static void commit(SharedPreferences.Editor editor) throws IOException {
-        if (!editor.commit()) throw new IOException("配置未保存，请检查 LSPosed 连接。");
+        if (!editor.commit()) throw new UserException(R.string.err_save_uncommitted);
     }
 }

@@ -31,13 +31,19 @@ final class AppDexTargets implements AutoCloseable {
     private final File cache;
     private final Properties stored = new Properties();
     private DexKitBridge bridge;
+    private boolean loaded;
     private boolean dirty;
 
-    AppDexTargets(ClassLoader loader, String apkPath, String dataDir) throws IOException {
-        if (apkPath == null || apkPath.isEmpty()) throw new IOException("Scoped app APK unavailable");
+    AppDexTargets(ClassLoader loader, String apkPath, String dataDir) {
         this.apkPath = apkPath;
         this.loader = loader;
         cache = dataDir == null ? null : new File(dataDir, "coogle_app_targets_v1.cache");
+    }
+
+    private void ensureLoaded() throws IOException {
+        if (loaded) return;
+        if (apkPath == null || apkPath.isEmpty()) throw new IOException("Scoped app APK unavailable");
+        loaded = true;
         File apk = new File(apkPath);
         String key = CACHE_SCHEMA + ":" + apkPath + ":" + apk.lastModified() + ":" + apk.length();
         if (cache != null && cache.isFile() && cache.length() < 65536) {
@@ -48,14 +54,17 @@ final class AppDexTargets implements AutoCloseable {
         stored.setProperty("apk", key);
     }
 
-    List<Method> resolve(String feature) throws ReflectiveOperationException {
+    List<Method> resolve(String feature) throws ReflectiveOperationException, IOException {
+        ensureLoaded();
         if (!FeaturePolicy.LENS.equals(feature) && !FeaturePolicy.CAMERA_LENS.equals(feature)
+                && !FeaturePolicy.ANDROID_AUTO.equals(feature)
                 && !ActionButtonLensBinding.CACHE_FEATURE.equals(feature))
             throw new IllegalArgumentException("Unsupported dynamic feature");
         // Revised locators must not reuse old descriptors or deterministic misses.
         String cacheKey = switch (feature) {
-            case FeaturePolicy.LENS -> feature + ".controllers-v6";
+            case FeaturePolicy.LENS -> feature + ".controllers-v7";
             case FeaturePolicy.CAMERA_LENS -> feature + ".native-v1";
+            case FeaturePolicy.ANDROID_AUTO -> feature + ".wireless-v1";
             default -> feature;
         };
         String saved = stored.getProperty(cacheKey);
@@ -76,6 +85,7 @@ final class AppDexTargets implements AutoCloseable {
         List<Method> methods = switch (feature) {
             case FeaturePolicy.LENS -> findLens();
             case FeaturePolicy.CAMERA_LENS -> findCameraLens();
+            case FeaturePolicy.ANDROID_AUTO -> findAndroidAutoSettings();
             case ActionButtonLensBinding.CACHE_FEATURE -> findActionButtonLens();
             default -> throw new IllegalArgumentException("Unsupported dynamic feature");
         };
@@ -93,7 +103,8 @@ final class AppDexTargets implements AutoCloseable {
         return methods;
     }
 
-    SearchBarBinding resolveSearchBar() throws ReflectiveOperationException {
+    SearchBarBinding resolveSearchBar() throws ReflectiveOperationException, IOException {
+        ensureLoaded();
         String cacheKey = FeaturePolicy.SEARCH_BAR + ".features-v1";
         String saved = stored.getProperty(cacheKey);
         if (saved != null) {
@@ -113,7 +124,8 @@ final class AppDexTargets implements AutoCloseable {
         return binding;
     }
 
-    NavigationBinding resolveNavigation() throws ReflectiveOperationException {
+    NavigationBinding resolveNavigation() throws ReflectiveOperationException, IOException {
+        ensureLoaded();
         String cacheKey = FeaturePolicy.NAVIGATION + ".gates-v1";
         String saved = stored.getProperty(cacheKey);
         if (saved != null) {
@@ -145,6 +157,9 @@ final class AppDexTargets implements AutoCloseable {
         if (ActionButtonLensBinding.CACHE_FEATURE.equals(feature)) return ActionButtonLensBinding.valid(methods);
         if (FeaturePolicy.CAMERA_LENS.equals(feature))
             return CameraLensBinding.valid(methods);
+        if (FeaturePolicy.ANDROID_AUTO.equals(feature))
+            return methods.size() == 1 && methods.get(0).getReturnType() == boolean.class
+                    && methods.get(0).getParameterCount() == 0 && !Modifier.isStatic(methods.get(0).getModifiers());
         if (methods.size() < 2 || methods.size() > 514) return false;
         if (FeaturePolicy.LENS.equals(feature)) {
             return LensBinding.isPair(methods.get(0), methods.get(1));
@@ -265,16 +280,23 @@ final class AppDexTargets implements AutoCloseable {
                 supported.getMethodInstance(loader), children.getMethodInstance(loader), entry.getMethodInstance(loader),
                 locked.get(0).getMethodInstance(loader), uiState, refresh.getMethodInstance(loader)));
         Set<Method> callers = new LinkedHashSet<>();
-        callers.add(result.get(0));
-        List<MethodData> nativeCallers = new ArrayList<>(found.get(0).getCallers());
-        nativeCallers.addAll(eligibility.getCallers());
-        for (MethodData caller : nativeCallers) {
+        for (MethodData caller : eligibility.getCallers()) {
             if (!caller.isMethod() || Modifier.isAbstract(caller.getModifiers()) || Modifier.isNative(caller.getModifiers())) continue;
             callers.add(caller.getMethodInstance(loader));
             if (callers.size() > 64) return List.of();
         }
         result.addAll(callers);
         return result;
+    }
+
+    private List<Method> findAndroidAutoSettings() throws ReflectiveOperationException {
+        var found = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                .name("isAvailable").returnType("boolean").paramCount(0)
+                .usingStrings(List.of("isAndroidAutoSettingAvailable: "))));
+        if (found.size() != 1) return List.of();
+        Method method = found.get(0).getMethodInstance(loader);
+        if (Modifier.isStatic(method.getModifiers())) return List.of();
+        return List.of(method);
     }
 
     private List<Method> findLens() throws ReflectiveOperationException {

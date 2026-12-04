@@ -2,7 +2,7 @@
 package io.github.zopulus.coogle.migration
 
 import android.util.Log
-import io.github.zopulus.coogle.migration.compat.ModernHookRuntime
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 
 /** Routes hook diagnostics directly to the modern Xposed framework. */
 internal object HookLog {
@@ -17,13 +17,7 @@ internal object HookLog {
     }
 
     private fun write(priority: Int, tag: String, message: String, throwable: Throwable?) {
-        val scopedTag = tag
-            .removePrefix("AssistantBridge-")
-            .removePrefix("ONextBox ")
-            .trim()
-            .ifBlank { "Hook" }
-        val line = "[$scopedTag] $message"
-        ModernHookRuntime.log(priority, LOGCAT_TAG, line, throwable)
+        ModernHookBridge.requireModule().log(priority, LOGCAT_TAG, "[$tag] $message", throwable)
     }
 }
 

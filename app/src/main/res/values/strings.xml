@@ -1,3 +1,168 @@
 <resources>
-    <string name="module_description">让国行版ColorOS更加Google，仅适配ColorOS17</string>
+    <string name="module_description">Make CN ColorOS more Google (ColorOS 17 only)</string>
+    <string name="app_subtitle">Make CN ColorOS more Google</string>
+    <string name="lens_settings_title">Google Lens</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_features">Features</string>
+    <string name="tab_settings">Settings</string>
+    <string name="action_restart_scopes">Restart scopes</string>
+    <string name="action_grant_scopes">Grant</string>
+
+    <string name="status_active">Activated</string>
+    <string name="status_inactive">Not activated</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_version">Version %1$s</string>
+    <string name="status_inactive_hint">Enable in LSPosed and select recommended scopes</string>
+    <string name="summary_missing_scopes">Missing scope: %1$s</string>
+    <string name="scope_list_separator">, </string>
+    <string name="scope_name_system">System Framework</string>
+    <string name="scope_name_systemui">System UI</string>
+    <string name="scope_name_launcher">System Launcher</string>
+    <string name="scope_name_settings">Settings</string>
+    <string name="scope_name_gallery">Photos</string>
+    <string name="scope_name_camera">Camera</string>
+    <string name="scope_name_gesture">Gestures</string>
+    <string name="scope_name_wirelesssettings">Connection &amp; sharing</string>
+    <string name="scope_name_wallpapers">Wallpapers</string>
+
+    <string name="pref_companion_title">Companion module</string>
+    <string name="companion_checking">Checking…</string>
+    <string name="companion_unknown">Not checked</string>
+    <string name="companion_missing">Not installed</string>
+    <string name="companion_disabled">Installed, disabled</string>
+    <string name="companion_update_required">Update available</string>
+    <string name="companion_ready">Installed &amp; active</string>
+    <string name="companion_pending">Installed, reboot to apply</string>
+    <string name="companion_check_failed">Check failed: %1$s</string>
+
+    <string name="home_system">System version</string>
+    <string name="home_device">Device</string>
+    <string name="home_architecture">Architecture</string>
+    <string name="home_unknown">Unknown</string>
+    <string name="home_android_version">%1$s (API %2$d)</string>
+    <string name="home_abi_page_size">%1$s (%2$dK)</string>
+    <string name="home_features_overview_title">Feature preview</string>
+    <string name="home_features_overview_summary">%1$d / %2$d features enabled</string>
+    <string name="pref_default_assistant_title">Default digital assistant</string>
+    <string name="assistant_loading">Loading…</string>
+    <string name="assistant_none">None</string>
+    <string name="assistant_current">%1$s</string>
+    <string name="assistant_tap_to_view">Tap to view current selection</string>
+    <string name="pref_hey_google_summary">Enable system-level Voice Match support</string>
+    <string name="pref_hey_google_summary_need_companion">Enable system-level Voice Match; requires the companion module</string>
+
+    <string name="group_assistant_search">Assistant &amp; search</string>
+    <string name="group_other_features">Other features</string>
+    <string name="pref_navigation_title">System navigation</string>
+    <string name="pref_navigation_summary">Restore navigation options in Settings</string>
+    <string name="pref_navigation_summary_need_companion">Restore navigation options; live translate requires the companion module</string>
+    <string name="pref_search_bar_title">Google search bar</string>
+    <string name="pref_search_bar_summary">Show Google search bar at the bottom of the Home screen</string>
+    <string name="pref_wallet_title">Google Wallet</string>
+    <string name="pref_wallet_summary">Double-press the Power button when the screen is off to open Google Wallet</string>
+    <string name="pref_android_auto_title">Android Auto</string>
+    <string name="pref_android_auto_summary">Restore privileged permissions and Connection &amp; sharing entry</string>
+    <string name="pref_android_auto_summary_need_companion">Restore permissions and Connection &amp; sharing entry; requires companion</string>
+    <string name="pref_quick_entries_title">Lock screen &amp; Quick Settings</string>
+    <string name="pref_quick_entries_summary">Restore native lock screen shortcuts and Quick Settings tiles</string>
+    <string name="pref_gms_title">Remove GMS restrictions</string>
+    <string name="pref_gms_summary">Remove CN region flags</string>
+    <string name="pref_google_entry_title">Show Google in Settings</string>
+    <string name="pref_google_entry_summary">Always show Google at the bottom of Settings</string>
+
+    <string name="group_other_settings">Other settings</string>
+    <string name="group_appearance">Appearance &amp; entry</string>
+    <string name="pref_restart_scopes_summary">Close scoped apps to reload module settings</string>
+    <string name="pref_ui_style_title">UI style</string>
+    <string name="pref_ui_style_summary">Choose the app interface style</string>
+    <string name="pref_hide_icon_title">Hide launcher icon</string>
+    <string name="pref_hide_icon_summary">Open from LSPosed after hiding</string>
+    <string name="pref_about_title">About Coogle</string>
+
+    <string name="pref_lens_talk_title">Talk &amp; Create</string>
+    <string name="pref_lens_talk_summary">Enable \"Talk\" and \"Create\" in Google Lens</string>
+    <string name="pref_action_lens_title">Shortcut button Lens</string>
+    <string name="pref_action_lens_summary">Replace \"AI Scan\" on the Shortcut button with Google Lens</string>
+    <string name="pref_gallery_lens_title">Camera &amp; Photos Lens</string>
+    <string name="pref_gallery_lens_summary">Enable Google Lens in Camera and Photos</string>
+
+    <string name="saving_ellipsis">Saving…</string>
+    <string name="loading_installing_companion">Installing companion…</string>
+    <string name="loading_restarting_scopes">Restarting scopes…</string>
+    <string name="a11y_state_saving">Saving</string>
+    <string name="a11y_state_on">On</string>
+    <string name="a11y_state_off">Off</string>
+    <string name="a11y_state_loading">Loading</string>
+    <string name="a11y_title_summary">%1$s, %2$s</string>
+
+    <string name="dialog_companion_title">Companion module</string>
+    <string name="dialog_restart_title">Restart scopes</string>
+    <string name="dialog_installed_title">Installation complete</string>
+    <string name="dialog_hide_icon_title">Hide launcher icon?</string>
+    <string name="dialog_root_required_title">Root access required</string>
+    <string name="dialog_failed_title">Operation failed</string>
+
+    <string name="dialog_companion_message">Current status: %1$s\n\nInstalled to KernelSU to provide Google app and Android Auto systemization, system-level Voice Match components, and Circle to Search live translate support. Reboot after installation to apply.</string>
+    <string name="dialog_restart_message">Restarting target scopes will close the apps selected in LSPosed, and System UI may briefly reload. Reopen those apps afterward.\n\nSystem framework and Hey Google component changes require a device reboot to take effect. This action requests Root access.</string>
+    <string name="dialog_installed_disabled">The companion module is installed but disabled. Enable it in KernelSU and reboot your device.</string>
+    <string name="dialog_installed_hey_google">The companion module is installed. Reboot your device to finish mounting, then turn on Voice Match in Google settings.</string>
+    <string name="dialog_installed_default">The companion module is installed. Reboot your device to finish mounting.</string>
+    <string name="dialog_hide_icon_message">After hiding, you can still open Coogle from its module settings entry in LSPosed.</string>
+
+    <string name="dialog_confirm_install_companion">Install</string>
+    <string name="dialog_confirm_update_companion">Update</string>
+    <string name="dialog_confirm_reinstall_companion">Reinstall</string>
+    <string name="dialog_confirm_restart_scopes">Restart scopes</string>
+    <string name="dialog_confirm_hide">Hide</string>
+    <string name="dialog_confirm_ok">OK</string>
+    <string name="dialog_dismiss_cancel">Cancel</string>
+
+    <string name="toast_scopes_restarted">Scopes restarted. Please reopen the corresponding apps.</string>
+    <string name="toast_scopes_granted">Required scopes granted.</string>
+    <string name="toast_companion_reboot_needed">Synced to companion module. Reboot your device to apply.</string>
+
+    <string name="err_save_uncommitted">Settings were not saved. Check the LSPosed connection.</string>
+    <string name="err_save_failed">Failed to save settings. Please try again.</string>
+    <string name="err_companion_status_check">Unable to read companion module status. Check system compatibility.</string>
+    <string name="err_companion_status">Unable to read companion module status.</string>
+    <string name="err_companion_install_failed">Failed to install the companion module. Check whether KernelSU is working properly.</string>
+    <string name="err_companion_required">Please install and enable the latest companion module first.</string>
+    <string name="err_android_auto_not_installed">Install the full Android Auto app first.</string>
+    <string name="err_restart_scopes_failed">Unable to restart scopes. Check system compatibility.</string>
+    <string name="err_open_assistant_failed">Unable to open system digital assistant settings.</string>
+    <string name="err_launcher_icon_failed">Unable to change launcher icon visibility.</string>
+    <string name="err_open_repo_failed">Please open github.com/zopulus/coogle in your browser.</string>
+
+    <string name="err_root_authorization">Grant Root access in KernelSU and try again.</string>
+    <string name="err_root_unavailable">No working Root environment detected. Check whether KernelSU is running properly.</string>
+    <string name="err_root_timeout">Operation timed out. Please try again.</string>
+    <string name="err_root_execution">Operation failed. Check system compatibility.</string>
+
+    <string name="err_scope_request_incomplete">Scope request was not completed. Select the required apps manually in LSPosed and try again.</string>
+    <string name="err_scope_request_failed">Unable to request scopes. Check the LSPosed connection and select the required apps manually.</string>
+    <string name="err_scope_not_all_approved">Not all required scopes were approved. Select the required apps in LSPosed and try again.</string>
+    <string name="err_scope_verify_failed">Unable to verify scopes. Check the LSPosed connection and try again.</string>
+    <string name="err_scope_invalid_package">Invalid scope package name; restart aborted.</string>
+    <string name="err_scope_no_app_targets">No app scopes to restart. System framework changes require a device reboot.</string>
+    <string name="err_lsposed_not_connected">Activate Coogle and connect to LSPosed first.</string>
+
+    <string name="err_wallet_gesture_invalid">Invalid native Wallet gesture configuration; system settings were not changed.</string>
+    <string name="err_wallet_backup_failed">Could not back up the original Wallet gesture setting; operation aborted.</string>
+    <string name="err_wallet_gesture_not_applied">Native Wallet gesture setting did not take effect; attempted to restore previous settings.</string>
+    <string name="err_wallet_mode_unavailable">Unable to read native double-press mode; gesture settings were not changed.</string>
+    <string name="err_wallet_mode_unsupported">Native double-press Wallet mode is not supported on this system; gesture settings were not changed.</string>
+    <string name="err_wallet_flags_unavailable">Unable to read native Wallet feature flags; gesture settings were not changed.</string>
+    <string name="err_wallet_flags_disabled">Native double-press Wallet support is disabled on this system; gesture settings were not changed.</string>
+    <string name="err_wallet_read_failed">Failed to read native Wallet gesture settings.</string>
+    <string name="err_wallet_default_read_failed">Unable to read default payment app; payment settings were not changed.</string>
+    <string name="err_wallet_not_installed">Install and enable Google Wallet first.</string>
+    <string name="err_wallet_nfc_unsupported">NFC payments are not supported on this device.</string>
+    <string name="err_wallet_role_read_failed">Unable to read default Wallet app; payment settings were not changed.</string>
+    <string name="err_wallet_multiple_services">Multiple Google payment services found. Select Google Wallet in system NFC settings first.</string>
+    <string name="err_wallet_service_missing">Google payment service not found. Complete Google Wallet setup first.</string>
+    <string name="err_wallet_default_not_applied">Default payment app change did not take effect. Check Google Wallet and system NFC settings.</string>
+    <string name="err_wallet_restore_toggle_failed">Unable to restore Wallet toggle state.</string>
+
+    <string name="action_lens_label">Google Lens</string>
+    <string name="action_lens_hint">Press and hold to use Google Lens</string>
 </resources>

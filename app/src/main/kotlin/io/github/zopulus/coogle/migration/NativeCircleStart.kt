@@ -7,8 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.github.zopulus.coogle.NativeCircleGestureListener
-import io.github.zopulus.coogle.migration.compat.ModernHookRegistry
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
 import java.lang.reflect.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
@@ -16,7 +15,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Launch conditions shared by the domestic gesture routes; the international manager runs itself. */
 internal object NativeCircleStart {
     private const val RECENTS_METADATA = "com.android.launcher.circle_to_search.recent_animation_finish"
-    private const val SPLIT_OBSERVER_HOOK = "circle:split-screen-state"
     @Volatile private var binding: Binding? = null
     @Volatile var usesDomesticBridge = false
         private set
@@ -37,7 +35,6 @@ internal object NativeCircleStart {
                 }
             }
         }.onFailure {
-            runCatching { ModernHookRegistry.unhook(SPLIT_OBSERVER_HOOK) }
             HookLog.w("NativeCircleStart", "Could not bind native launch conditions", it)
         }
     }
@@ -91,12 +88,13 @@ internal object NativeCircleStart {
             require(getFlags.returnType == Long::class.javaPrimitiveType)
             val onChanged = ModernReflect.findMethodExact(observerType, "onStateChanged",
                 arrayOf(String::class.java, Bundle::class.java))
-            ModernHookRegistry.installCompat(SPLIT_OBSERVER_HOOK, onChanged, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.thisObject !== observer || param.args.getOrNull(0) != "splitScreenMinimizedChange") return
-                    splitMinimized = (param.args.getOrNull(1) as? Bundle)?.getBoolean("isMinimized", false) ?: return
+            ModernHookBridge.hookInterceptor(onChanged) { chain ->
+                val result = chain.proceed()
+                if (chain.thisObject === observer && chain.getArg(0) == "splitScreenMinimizedChange") {
+                    (chain.getArg(1) as? Bundle)?.let { splitMinimized = it.getBoolean("isMinimized", false) }
                 }
-            })
+                result
+            }
         }
 
         @Synchronized fun ensureSplitObserver(): Boolean {

@@ -1,13 +1,18 @@
 package io.github.zopulus.coogle;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /** Required injection targets, all drawn from META-INF/xposed/scope.list. */
-final class FeatureScopes {
+public final class FeatureScopes {
     private static final String GOOGLE = "com.google.android.googlequicksearchbox";
-    static List<String> required(String feature) {
+    static final String WIRELESS_SETTINGS = "com.oplus.wirelesssettings";
+
+    public static List<String> required(String feature) {
         return switch (feature) {
             case FeaturePolicy.HEY_GOOGLE -> List.of("system", GOOGLE);
+            case FeaturePolicy.ANDROID_AUTO -> List.of(WIRELESS_SETTINGS);
             case FeaturePolicy.NAVIGATION -> List.of("system", "com.android.systemui", "com.android.settings", "com.android.launcher", GOOGLE);
             case FeaturePolicy.SEARCH_BAR -> List.of("system", "com.android.launcher");
             case FeaturePolicy.GOOGLE_ENTRY -> List.of("com.android.settings");
@@ -20,5 +25,19 @@ final class FeatureScopes {
             default -> List.of();
         };
     }
+
+    public static List<String> missing(String feature, Collection<String> granted) {
+        if (granted == null) return List.of();
+        List<String> req = required(feature);
+        List<String> result = null;
+        for (String pkg : req) {
+            if (!granted.contains(pkg)) {
+                if (result == null) result = new ArrayList<>(req.size());
+                result.add(pkg);
+            }
+        }
+        return result != null ? result : List.of();
+    }
+
     private FeatureScopes() { }
 }

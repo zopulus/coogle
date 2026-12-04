@@ -4,6 +4,14 @@ prepare_native_translation() {
     overlay="$MODDIR/system/product/overlay/CoogleContextualSearch/CoogleContextualSearch.apk"
     feature=system/etc/permissions/coogle-live-translate.xml
     [ -r "$overlay" ] && { [ -r "$MODDIR/$feature" ] || [ -r "$MODDIR/optional/$feature" ]; } || return 1
+    fingerprint=$(getprop ro.build.fingerprint 2>/dev/null)
+    if [ -n "$fingerprint" ] && [ "$(cat "$MODDIR/translation-fingerprint" 2>/dev/null)" = "$fingerprint" ]; then
+        if [ -f "$MODDIR/translation-error" ]; then
+            [ -r "$MODDIR/optional/$feature" ] && [ ! -e "$MODDIR/$feature" ] && return 0
+        else
+            [ -r "$MODDIR/$feature" ] && [ ! -e "$MODDIR/optional/$feature" ] && return 0
+        fi
+    fi
     idmap="$MODDIR/native-translate.idmap.tmp"
     native_ready=0
     if /system/bin/idmap2 create --target-apk-path /system/framework/framework-res.apk \
@@ -23,5 +31,10 @@ prepare_native_translation() {
         rm -f "$MODDIR/translation-error"
     else
         printf 'overlay-incompatible\n' > "$MODDIR/translation-error" || return 1
+    fi
+    if [ -n "$fingerprint" ]; then
+        printf '%s\n' "$fingerprint" > "$MODDIR/translation-fingerprint.tmp" &&
+            chmod 0600 "$MODDIR/translation-fingerprint.tmp" &&
+            mv -f "$MODDIR/translation-fingerprint.tmp" "$MODDIR/translation-fingerprint" || return 1
     fi
 }

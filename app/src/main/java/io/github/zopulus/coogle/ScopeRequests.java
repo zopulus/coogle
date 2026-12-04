@@ -1,46 +1,55 @@
 package io.github.zopulus.coogle;
 
-import java.util.*;
+import io.github.libxposed.service.XposedService;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.function.Consumer;
 
 /** One pending request, made only when the user turns a feature on. */
 final class ScopeRequests {
-    interface Service {
-        List<String> scope();
-        void request(List<String> packages, Consumer<String> completion);
-    }
     private boolean pending;
     private long generation;
     synchronized boolean pending() { return pending; }
     synchronized void cancel() { generation++; pending = false; }
 
-    synchronized void ensure(Service service, List<String> required, Consumer<String> done) {
+    synchronized void ensure(XposedService service, List<String> required, Consumer<Integer> done) {
         if (pending) return;
         try {
-            List<String> granted = service.scope();
-            List<String> missing = required.stream().distinct().filter(p -> !granted.contains(p)).toList();
+            List<String> granted = service.getScope();
+            List<String> missing = new ArrayList<>();
+            for (String pkg : new LinkedHashSet<>(required)) {
+                if (!granted.contains(pkg)) missing.add(pkg);
+            }
             if (missing.isEmpty()) { done.accept(null); return; }
             pending = true;
             long token = ++generation;
-            service.request(missing, error -> complete(token, service, required, error, done));
+            service.requestScope(missing, new XposedService.OnScopeEventListener() {
+                @Override public void onScopeRequestApproved(List<String> approved) {
+                    complete(token, service, required, null, done);
+                }
+                @Override public void onScopeRequestFailed(String message) {
+                    complete(token, service, required, R.string.err_scope_request_incomplete, done);
+                }
+            });
         } catch (RuntimeException failure) {
             pending = false;
-            done.accept("无法请求作用域，请检查 LSPosed 连接并手动勾选对应应用。");
+            done.accept(R.string.err_scope_request_failed);
         }
     }
 
-    private synchronized void complete(long token, Service service, List<String> required,
-                                       String error, Consumer<String> done) {
+    private synchronized void complete(long token, XposedService service, List<String> required,
+                                       Integer errorRes, Consumer<Integer> done) {
         if (token != generation || !pending) return;
         pending = false;
-        if (error == null) {
+        if (errorRes == null) {
             try {
-                if (!service.scope().containsAll(required))
-                    error = "所需作用域未全部批准，请在 LSPosed 中勾选对应应用后重试。";
+                if (!service.getScope().containsAll(required))
+                    errorRes = R.string.err_scope_not_all_approved;
             } catch (RuntimeException failure) {
-                error = "无法确认作用域，请检查 LSPosed 连接后重试。";
+                errorRes = R.string.err_scope_verify_failed;
             }
         }
-        done.accept(error);
+        done.accept(errorRes);
     }
 }

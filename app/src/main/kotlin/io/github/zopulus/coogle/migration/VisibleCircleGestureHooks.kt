@@ -5,11 +5,11 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.NativeCircleGestureListener
-import io.github.zopulus.coogle.migration.compat.ModernHookRegistry
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
-import io.github.zopulus.coogle.migration.compat.ModernHookRuntime
 
 /** Restore the EXP listener registration in the CN manager's empty lifecycle method. */
 internal object VisibleCircleGestureHooks {
@@ -28,7 +28,7 @@ internal object VisibleCircleGestureHooks {
             val register = manager.getMethod("registerObservers", Runnable::class.java)
             // CN's empty registerObservers can be inlined into this native caller.
             ModernReflect.findClass("com.android.systemui.navigationbar.NavBarHelper", loader)
-                .declaredConstructors.forEach { ModernHookRuntime.requireModule().deoptimize(it) }
+                .declaredConstructors.forEach { ModernHookBridge.requireModule().deoptimize(it) }
             val handle = ModernReflect.findClass(
                 "com.oplus.systemui.navigationbar.gesture.sidegesture.OplusNavigationHandle", loader)
             val keyguard = ModernReflect.findField(handle, "isKeyguardShowing")
@@ -45,7 +45,7 @@ internal object VisibleCircleGestureHooks {
             for ((suffix, names) in pressGateCallers) {
                 ModernReflect.findClass("${handle.name}\$$suffix", loader).declaredMethods
                     .filter { it.name in names }
-                    .forEach { ModernHookRuntime.requireModule().deoptimize(it) }
+                    .forEach { ModernHookBridge.requireModule().deoptimize(it) }
             }
             val childrenClass = ModernReflect.findClass("com.oplusos.systemui.common.observer.ChildrenModeObserver", loader)
             val children = childrenClass.getMethod("getInstance").invoke(null)
@@ -53,57 +53,58 @@ internal object VisibleCircleGestureHooks {
             @Suppress("UNCHECKED_CAST")
             val childrenUri = (childrenClass.getMethod("getUri").invoke(children) as java.util.function.Function<String, Uri>)
                 .apply(childrenClass.getMethod("getKey").invoke(children) as String)
-            ModernHookRegistry.installInterceptor("circle:visible-press-gate", handle.getDeclaredMethod("shouldHandlePress")) { chain ->
-                // Same EXP conditions; bypass the before/after adapter in this frequent callback.
-                if (isRegistered()) !keyguard.getBoolean(chain.thisObject) && inRange.getBoolean(chain.thisObject)
-                else chain.proceed()
-            }
-            ModernHookRegistry.installCompat("circle:visible-registration", register, object : ModernMethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.throwable != null || listener != null) return
-                    val context = AssistantRuntime.systemContext ?: return
-                    val resolver = context.contentResolver
-                    val handler = Handler(Looper.getMainLooper())
-                    fun isAllowed() = LspConfig.isAssistantNativeCircleEnabledXposed() &&
-                        AssistantRuntime.isGestureCircleToSearchEnabled(context) &&
-                        NativeCircleStart.isGestureNavigation() && !childrenEnabled.getBoolean(children)
-                    val bridge = NativeCircleGestureListener(controller, touchEvent) {
-                        NativeCircleStart.afterRecents(context, ::isAllowed) { dispatch() }
-                    }
-                    fun refresh() {
-                        bridge.update(isAllowed())
-                    }
-                    fun refreshSafely() {
-                        runCatching { refresh() }.onFailure {
-                            HookLog.w("VisibleCircle", "Could not update native listener", it)
-                        }
-                    }
-                    val change = object : ContentObserver(handler) {
-                        override fun onChange(selfChange: Boolean) {
-                            refreshSafely()
-                        }
-                    }
-                    try {
-                        resolver.registerContentObserver(Settings.Secure.getUriFor("circle_to_search_enable_navi"), false, change)
-                        resolver.registerContentObserver(Settings.Secure.getUriFor("hide_navigationbar_enable"), false, change)
-                        resolver.registerContentObserver(childrenUri, false, change)
-                        refresh()
-                    } catch (error: Throwable) {
-                        resolver.unregisterContentObserver(change)
-                        throw error
-                    }
-                    listener = bridge
-                    handler.post { refreshSafely() }
-                    HookLog.i("VisibleCircle", "Restored independent native circle gesture listener")
+            ModernHookBridge.atomic {
+                ModernHookBridge.hookInterceptor(handle.getDeclaredMethod("shouldHandlePress")) { chain ->
+                    // Same EXP conditions; bypass the before/after adapter in this frequent callback.
+                    if (isRegistered()) !keyguard.getBoolean(chain.thisObject) && inRange.getBoolean(chain.thisObject)
+                    else chain.proceed()
                 }
-            })
+                ModernHookBridge.hookInterceptor(register) { chain ->
+                    val result = chain.proceed()
+                    if (listener != null) return@hookInterceptor result
+                    val context = AssistantRuntime.systemContext ?: return@hookInterceptor result
+                    runCatching {
+                        val resolver = context.contentResolver
+                        val handler = Handler(Looper.getMainLooper())
+                        fun isAllowed() = FeatureConfig.enabled(FeaturePolicy.NAVIGATION) &&
+                            AssistantRuntime.isGestureCircleToSearchEnabled(context) &&
+                            NativeCircleStart.isGestureNavigation() && !childrenEnabled.getBoolean(children)
+                        val bridge = NativeCircleGestureListener(controller, touchEvent) {
+                            NativeCircleStart.afterRecents(context, ::isAllowed) { dispatch() }
+                        }
+                        fun refresh() {
+                            bridge.update(isAllowed())
+                        }
+                        fun refreshSafely() {
+                            runCatching { refresh() }.onFailure {
+                                HookLog.w("VisibleCircle", "Could not update native listener", it)
+                            }
+                        }
+                        val change = object : ContentObserver(handler) {
+                            override fun onChange(selfChange: Boolean) {
+                                refreshSafely()
+                            }
+                        }
+                        try {
+                            resolver.registerContentObserver(Settings.Secure.getUriFor("circle_to_search_enable_navi"), false, change)
+                            resolver.registerContentObserver(Settings.Secure.getUriFor("hide_navigationbar_enable"), false, change)
+                            resolver.registerContentObserver(childrenUri, false, change)
+                            refresh()
+                        } catch (error: Throwable) {
+                            resolver.unregisterContentObserver(change)
+                            throw error
+                        }
+                        listener = bridge
+                        handler.post { refreshSafely() }
+                        HookLog.i("VisibleCircle", "Restored independent native circle gesture listener")
+                    }.onFailure {
+                        HookLog.w("VisibleCircle", "Could not register native circle gesture listener", it)
+                    }
+                    result
+                }
+            }
             bound = true
         }.onFailure { error ->
-            listOf("circle:visible-registration", "circle:visible-press-gate").forEach { key ->
-                runCatching { ModernHookRegistry.unhook(key) }.exceptionOrNull()?.let { failure ->
-                    if (failure !== error) error.addSuppressed(failure)
-                }
-            }
             HookLog.w("VisibleCircle", "Native listener binding unavailable; partial hooks removed", error)
         }
     }

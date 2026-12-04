@@ -2,29 +2,24 @@ package io.github.zopulus.coogle;
 
 import android.content.Context;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static io.github.zopulus.coogle.HookInstaller.target;
 import static io.github.zopulus.coogle.HookInstaller.booleanMethod;
 
 final class NavigationHooks {
-    private final HookInstaller hooks;
-    private final AtomicBoolean installed = new AtomicBoolean();
-    private final AtomicBoolean gateFailureLogged = new AtomicBoolean();
+    private static final AtomicBoolean installed = new AtomicBoolean();
+    private static final AtomicBoolean gateFailureLogged = new AtomicBoolean();
 
-    NavigationHooks(HookInstaller hooks) { this.hooks = hooks; }
-
-    void install(ClassLoader loader, String apkPath, String dataDir) {
+    static void install(HookInstaller hooks, ClassLoader loader, AppDexTargets targets) {
         if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION) || !installed.compareAndSet(false, true)) return;
-        int navigationHandleStart = hooks.mark();
-        try {
+        hooks.runAtomic("SKIP incompatible navigation path; navigation hooks removed", () -> {
             Class<?> features;
             try { features = target(loader, "com.android.common.config.FeatureOption"); }
             catch (ClassNotFoundException renamed) {
-                try (var targets = new AppDexTargets(loader, apkPath, dataDir)) {
-                    NavigationBinding binding = targets.resolveNavigation();
-                    if (binding == null) throw new NoSuchMethodException("Native navigation path not uniquely found");
-                    installRenamed(binding);
-                }
+                NavigationBinding binding = targets.resolveNavigation();
+                if (binding == null) throw new NoSuchMethodException("Native navigation path not uniquely found");
+                installRenamed(hooks, binding);
                 return;
             }
             Class<?> controller = target(loader, "com.android.launcher3.circlesearch.OplusHideNavHandleController");
@@ -43,7 +38,7 @@ final class NavigationHooks {
             // Only these three methods change behavior. Native event handlers and dispatch remain original.
             hooks.install(circle, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
             hooks.install(hidden, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
-            installSupportGate(supported, navigation);
+            installSupportGate(hooks, supported, navigation);
             // Only inspected callers of the three gates need ART inlining invalidated.
             int deoptimized = hooks.deoptimizeCallers(controller, "init", "onChange", "isEducationNeeded", "isEducationShowing",
                             "isHandleShowing", "cancelEducation", "showEducation", "c")
@@ -52,21 +47,18 @@ final class NavigationHooks {
                     + hooks.deoptimizeCallers(listener, "onShowPress", "onLongPress")
                     + hooks.deoptimizeCallers(service, "onCreate");
             hooks.info("READY three navigation gates installed; deoptimized callers=" + deoptimized);
-        } catch (Throwable error) {
-            hooks.unhookSince(navigationHandleStart);
-            hooks.error("SKIP incompatible navigation path; navigation hooks removed", error);
-        }
+        });
     }
 
-    private void installRenamed(NavigationBinding binding) {
+    private static void installRenamed(HookInstaller hooks, NavigationBinding binding) {
         for (var caller : binding.callers) hooks.deoptimize(caller);
-        for (Method gate : java.util.List.of(binding.circle, binding.hidden, binding.gemini))
+        for (Method gate : List.of(binding.circle, binding.hidden, binding.gemini))
             hooks.install(gate, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
-        installSupportGate(binding.supported, binding.navigation);
+        installSupportGate(hooks, binding.supported, binding.navigation);
         hooks.info("READY native navigation and Gemini gates installed; callers=" + binding.callers.size());
     }
 
-    private void installSupportGate(Method supported, GateBinding navigation) {
+    private static void installSupportGate(HookInstaller hooks, Method supported, GateBinding navigation) {
         hooks.install(supported, chain -> {
             if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return chain.proceed();
             try { return navigation.eligible(); }
@@ -76,4 +68,6 @@ final class NavigationHooks {
             }
         });
     }
+
+    private NavigationHooks() {}
 }

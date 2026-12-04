@@ -6,13 +6,13 @@ import android.os.Handler
 import android.os.Message
 import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
-import io.github.zopulus.coogle.WalletDismissQueue
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook
 import io.github.zopulus.coogle.migration.compat.ModernReflect
+import java.util.IdentityHashMap
 
 /** Deliver the original Wallet dismissal message after the native occlusion reset, not before it. */
 internal object WalletKeyguardHooks {
+    @Suppress("DEPRECATION")
     fun hook(loader: ClassLoader) {
         runCatching {
             val mediatorClass = ModernReflect.findClass("com.android.systemui.keyguard.KeyguardViewMediator", loader)
@@ -38,70 +38,102 @@ internal object WalletKeyguardHooks {
             require(handle.returnType == Void.TYPE && reset.returnType == Void.TYPE)
             var state: Pending? = null
             ModernHookBridge.atomic {
-                ModernHookBridge.hookMethod(handle, object : ModernMethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        val handler = param.thisObject as? Handler ?: return
-                        val message = param.args[0] as? Message ?: return
-                        if (!dismissClass.isInstance(message.obj)) return
+                ModernHookBridge.hookInterceptor(handle) { chain ->
+                    val shouldDefer = runCatching {
+                        val handler = chain.thisObject as? Handler ?: return@runCatching false
+                        val message = chain.getArg(0) as? Message ?: return@runCatching false
+                        if (!dismissClass.isInstance(message.obj)) return@runCatching false
                         val current = state
                         // Already accepted requests must reach the original handler even if the switch changes.
-                        if (current?.handler === handler && current.queue.consumeForwarded(message)) return
-                        if (!FeatureConfig.enabled(FeaturePolicy.WALLET)) return
-                        if (callback.get(message.obj) == null) return
-                        val mediator = ownerField.get(handler) ?: return
-                        if (!showing.getBoolean(mediator) || occluded.getBoolean(mediator)) return
-                        val context = contextField.get(mediator) as? Context ?: return
-                        val task = context.getSystemService(ActivityManager::class.java)?.getRunningTasks(1)?.firstOrNull() ?: return
+                        if (current?.handler === handler && current.consumeForwarded(message)) return@runCatching false
+                        if (!FeatureConfig.enabled(FeaturePolicy.WALLET)) return@runCatching false
+                        if (callback.get(message.obj) == null) return@runCatching false
+                        val mediator = ownerField.get(handler) ?: return@runCatching false
+                        if (!showing.getBoolean(mediator) || occluded.getBoolean(mediator)) return@runCatching false
+                        val context = contextField.get(mediator) as? Context ?: return@runCatching false
+                        val task = context.getSystemService(ActivityManager::class.java)?.getRunningTasks(1)?.firstOrNull() ?: return@runCatching false
                         if (task.topActivity?.packageName != "com.google.android.apps.walletnfcrel" ||
                             task.baseIntent.action != "com.google.android.apps.wallet.main.QUICKDRAW" ||
-                            taskUser.getInt(task) != selectedUser.invoke(users.get(mediator))) return
-                        if (current != null && current.handler !== handler) return
+                            taskUser.getInt(task) != selectedUser.invoke(users.get(mediator))) return@runCatching false
+                        if (current != null && current.handler !== handler) return@runCatching false
                         val pending = current ?: Pending(handler, mediator).also { state = it }
-                        if (pending.defer(message)) {
-                            param.result = null
-                            HookLog.i("WalletKeyguardHooks", "Queued native Wallet dismissal until occlusion reset")
-                        }
+                        pending.defer(message)
+                    }.onFailure { HookLog.w("WalletKeyguardHooks", "handleMessage hook error", it) }.getOrDefault(false)
+                    if (shouldDefer) {
+                        HookLog.i("WalletKeyguardHooks", "Queued native Wallet dismissal until occlusion reset")
+                        null
+                    } else {
+                        chain.proceed()
                     }
-                })
-                ModernHookBridge.hookMethod(reset, object : ModernMethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        if (param.throwable != null) return
-                        val pending = state ?: return
-                        if (pending.queue.hasPending() &&
+                }
+                ModernHookBridge.hookInterceptor(reset) { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val pending = state ?: return@runCatching
+                        if (pending.hasPending() &&
                             (!showing.getBoolean(pending.mediator) || occluded.getBoolean(pending.mediator))) {
-                            pending.queue.release()
+                            pending.release()
                             HookLog.i("WalletKeyguardHooks", "Forwarded original Wallet dismissal after native reset")
                         }
-                    }
-                })
+                    }.onFailure { HookLog.w("WalletKeyguardHooks", "reset hook error", it) }
+                    result
+                }
             }
             HookLog.i("WalletKeyguardHooks", "Installed native Wallet dismissal ordering")
         }.onFailure { HookLog.w("WalletKeyguardHooks", "Native keyguard binding unavailable; original behavior retained", it) }
     }
 
     private class Pending(val handler: Handler, val mediator: Any) {
-        val queue = WalletDismissQueue(object : WalletDismissQueue.Scheduler {
-            override fun postDelayed(callback: Runnable, delay: Long) = handler.postDelayed(callback, delay)
-            override fun remove(callback: Runnable) = handler.removeCallbacks(callback)
-        })
+        private val pending = ArrayList<Message>()
+        private val forwarded = IdentityHashMap<Message, Boolean>()
+        private var timeout: Runnable? = null
+
+        fun consumeForwarded(message: Message): Boolean = forwarded.remove(message) != null
+
+        fun hasPending(): Boolean = pending.isNotEmpty()
 
         fun defer(message: Message): Boolean {
+            if (pending.size >= 8) return false
             val copy = Message.obtain(message)
-            try {
-                val accepted = queue.defer(copy, Runnable {
-                    val sent = runCatching { handler.sendMessage(copy) }
-                        .onFailure { HookLog.w("WalletKeyguardHooks", "Native dismissal dispatch failed", it) }
-                        .getOrDefault(false)
-                    if (!sent) {
-                        queue.consumeForwarded(copy)
-                        copy.recycle()
+            if (pending.isEmpty()) {
+                val timer = object : Runnable {
+                    override fun run() {
+                        if (timeout === this) release()
                     }
-                })
-                if (!accepted) copy.recycle()
-                return accepted
-            } catch (failure: RuntimeException) {
-                copy.recycle()
-                throw failure
+                }
+                timeout = timer
+                val scheduled = try {
+                    handler.postDelayed(timer, 500L)
+                } catch (failure: RuntimeException) {
+                    timeout = null
+                    copy.recycle()
+                    throw failure
+                }
+                if (!scheduled) {
+                    timeout = null
+                    copy.recycle()
+                    return false
+                }
+            }
+            pending.add(copy)
+            return true
+        }
+
+        fun release() {
+            val timer = timeout
+            timeout = null
+            val batch = pending.toList()
+            pending.clear()
+            if (timer != null) handler.removeCallbacks(timer)
+            for (copy in batch) {
+                forwarded[copy] = true
+                val sent = runCatching { handler.sendMessage(copy) }
+                    .onFailure { HookLog.w("WalletKeyguardHooks", "Native dismissal dispatch failed", it) }
+                    .getOrDefault(false)
+                if (!sent) {
+                    forwarded.remove(copy)
+                    copy.recycle()
+                }
             }
         }
     }

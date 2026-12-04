@@ -1,17 +1,14 @@
 // Derived from MiToverG422/ONextBox, commit 1ce6ad3559c9c6ba33f8d8179b1ede55198961e2. GPL-3.0. See LICENSE and NOTICE.txt.
 package io.github.zopulus.coogle.migration.compat
 
-import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Field
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 
 /** Reflection helpers required by ONextBox hook targets, with no legacy API dependency. */
 internal object ModernReflect {
     private data class FieldKey(val targetClass: Class<*>, val fieldName: String)
 
-    private val methodTableCache = ConcurrentHashMap<Class<*>, List<Method>>()
     private val fieldCache = ConcurrentHashMap<FieldKey, Field>()
 
     fun findClassIfExists(name: String, classLoader: ClassLoader?): Class<*>? =
@@ -22,34 +19,6 @@ internal object ModernReflect {
 
     fun getObjectField(target: Any, fieldName: String): Any? =
         findField(target.javaClass, fieldName).get(target)
-
-    fun setObjectField(target: Any, fieldName: String, value: Any?) {
-        findField(target.javaClass, fieldName).set(target, value)
-    }
-
-    fun getStaticIntField(targetClass: Class<*>, fieldName: String): Int =
-        findField(targetClass, fieldName).get(null) as Int
-
-    fun callMethod(target: Any?, methodName: String, vararg args: Any?): Any? {
-        val receiver = requireNotNull(target) { "Receiver is null for $methodName" }
-        val method = findBestMethod(receiver.javaClass, methodName, args, requireStatic = false)
-        return method.invoke(receiver, *args)
-    }
-
-    fun callStaticMethod(targetClass: Class<*>, methodName: String, vararg args: Any?): Any? {
-        val method = findBestMethod(targetClass, methodName, args, requireStatic = true)
-        return method.invoke(null, *args)
-    }
-
-    fun findAndHookMethod(
-        targetClass: Class<*>,
-        methodName: String,
-        parameterTypes: Array<out Class<*>>,
-        callback: ModernMethodHook,
-    ): XposedInterface.HookHandle {
-        val method = findMethodExact(targetClass, methodName, parameterTypes)
-        return ModernHookBridge.hookMethod(method, callback)
-    }
 
     internal fun findMethodExact(
         targetClass: Class<*>,
@@ -71,49 +40,6 @@ internal object ModernReflect {
         )
     }
 
-    private fun findBestMethod(
-        targetClass: Class<*>,
-        methodName: String,
-        args: Array<out Any?>,
-        requireStatic: Boolean,
-    ): Method {
-        val method = allMethods(targetClass)
-            .asSequence()
-            .filter { it.name == methodName }
-            .filter { !requireStatic || Modifier.isStatic(it.modifiers) }
-            .mapNotNull { candidate ->
-                compatibilityScore(candidate.parameterTypes, args)?.let { candidate to it }
-            }
-            .minByOrNull { it.second }
-            ?.first
-            ?: throw NoSuchMethodException(
-                "${targetClass.name}#$methodName(${argumentTypes(args)})"
-            )
-        method.isAccessible = true
-        return method
-    }
-
-    private fun allMethods(targetClass: Class<*>): List<Method> {
-        methodTableCache[targetClass]?.let { return it }
-        val methods = LinkedHashMap<String, Method>()
-        var current: Class<*>? = targetClass
-        while (current != null) {
-            current.declaredMethods.forEach { method ->
-                val key = method.name + method.parameterTypes.joinToString(prefix = "(") { it.name }
-                methods.putIfAbsent(key, method)
-            }
-            current = current.superclass
-        }
-        targetClass.interfaces.forEach { intf ->
-            intf.methods.forEach { method ->
-                val key = method.name + method.parameterTypes.joinToString(prefix = "(") { it.name }
-                methods.putIfAbsent(key, method)
-            }
-        }
-        val resolved = methods.values.toList()
-        return methodTableCache.putIfAbsent(targetClass, resolved) ?: resolved
-    }
-
     internal fun findField(targetClass: Class<*>, fieldName: String): Field {
         val key = FieldKey(targetClass, fieldName)
         fieldCache[key]?.let { return it }
@@ -129,56 +55,5 @@ internal object ModernReflect {
         }
         throw NoSuchFieldException("${targetClass.name}#$fieldName")
     }
-
-    private fun compatibilityScore(
-        parameterTypes: Array<Class<*>>,
-        args: Array<out Any?>,
-    ): Int? {
-        if (parameterTypes.size != args.size) return null
-        var score = 0
-        parameterTypes.forEachIndexed { index, parameterType ->
-            val argument = args[index]
-            if (argument == null) {
-                if (parameterType.isPrimitive) return null
-                score += 4
-                return@forEachIndexed
-            }
-            val argumentClass = argument.javaClass
-            val boxedParameter = parameterType.boxed()
-            when {
-                boxedParameter == argumentClass -> Unit
-                boxedParameter.isAssignableFrom(argumentClass) -> score += inheritanceDistance(argumentClass, boxedParameter)
-                else -> return null
-            }
-        }
-        return score
-    }
-
-    private fun Class<*>.boxed(): Class<*> = when (this) {
-        java.lang.Boolean.TYPE -> Boolean::class.javaObjectType
-        java.lang.Byte.TYPE -> Byte::class.javaObjectType
-        java.lang.Character.TYPE -> Char::class.javaObjectType
-        java.lang.Short.TYPE -> Short::class.javaObjectType
-        java.lang.Integer.TYPE -> Int::class.javaObjectType
-        java.lang.Long.TYPE -> Long::class.javaObjectType
-        java.lang.Float.TYPE -> Float::class.javaObjectType
-        java.lang.Double.TYPE -> Double::class.javaObjectType
-        java.lang.Void.TYPE -> java.lang.Void::class.java
-        else -> this
-    }
-
-    private fun inheritanceDistance(child: Class<*>, parent: Class<*>): Int {
-        if (parent.isInterface) return 1
-        var distance = 0
-        var current: Class<*>? = child
-        while (current != null && current != parent) {
-            distance++
-            current = current.superclass
-        }
-        return distance
-    }
-
-    private fun argumentTypes(args: Array<out Any?>): String =
-        args.joinToString { it?.javaClass?.name ?: "null" }
 }
 

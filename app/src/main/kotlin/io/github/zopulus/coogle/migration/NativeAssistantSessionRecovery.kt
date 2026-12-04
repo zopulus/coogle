@@ -2,6 +2,7 @@
 package io.github.zopulus.coogle.migration
 
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Context
 import android.os.Binder
 import android.os.Bundle
@@ -12,6 +13,9 @@ import android.os.Looper
 import android.os.Parcel
 import android.os.SystemClock
 import android.provider.Settings
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
+import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_APP_PACKAGE
 import io.github.zopulus.coogle.migration.compat.ModernReflect
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -20,14 +24,20 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Watches the native show callback without replacing a successful assistant invocation. */
 internal object NativeAssistantSessionRecovery {
-    private const val TAG = "AssistantBridge-Assistant"
-    private const val GOOGLE_PACKAGE = "com.google.android.googlequicksearchbox"
+    private const val TAG = "Assistant"
     private const val CALLBACK_DESCRIPTOR =
         "com.android.internal.app.IVoiceInteractionSessionShowCallback"
     private const val SHOW_TIMEOUT_MS = 5_000L
     private const val BIND_TIMEOUT_MS = 2_000L
     private const val BIND_POLL_MS = 100L
     private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val getStringForUser by lazy {
+        ModernReflect.findMethodExact(
+            Settings.Secure::class.java,
+            "getStringForUser",
+            arrayOf(ContentResolver::class.java, String::class.java, Int::class.javaPrimitiveType!!),
+        )
+    }
     private val replaying = ThreadLocal<Boolean>()
     private var pending: ShowAttempt? = null
     private data class CallbackTransactions(val shown: Int, val failed: Int)
@@ -41,7 +51,7 @@ internal object NativeAssistantSessionRecovery {
         val invocationType = bundle.getInt("invocation_type", 0)
         if (!enabled(invocationType)) return
         val component = currentComponent(stub) ?: return
-        if (component.packageName != GOOGLE_PACKAGE) return
+        if (component.packageName != GOOGLE_APP_PACKAGE) return
         val userId = ModernReflect.getObjectField(stub, "mCurUser") as? Int ?: return
         val savedArgs = args.copyOf().also { it[0] = Bundle(bundle) }
         val attempt = ShowAttempt(stub, method, savedArgs, component, userId, invocationType, 0)
@@ -65,14 +75,18 @@ internal object NativeAssistantSessionRecovery {
     fun prepareCornerSession(impl: Any, bundle: Bundle?) {
         if (bundle?.getInt("invocation_type", 0) != 1 || !enabled(1)) return
         val component = ModernReflect.getObjectField(impl, "mComponent") as? ComponentName ?: return
-        if (component.packageName != GOOGLE_PACKAGE) return
+        if (component.packageName != GOOGLE_APP_PACKAGE) return
         val stub = ModernReflect.getObjectField(impl, "mServiceStub") ?: return
         synchronized(stub) {
             val session = ModernReflect.getObjectField(impl, "mActiveSession") ?: return
             val token = ModernReflect.getObjectField(session, "mToken") as? IBinder ?: return
             // A new corner invocation must not reuse Google's unresponsive cached session.
             // Keep the selected voice service bound and replace only its session connection.
-            ModernReflect.callMethod(impl, "finishLocked", token, false)
+            ModernReflect.findMethodExact(
+                impl.javaClass,
+                "finishLocked",
+                arrayOf(IBinder::class.java, Boolean::class.javaPrimitiveType!!),
+            ).invoke(impl, token, false)
         }
     }
 
@@ -98,7 +112,7 @@ internal object NativeAssistantSessionRecovery {
 
     private fun enabled(invocationType: Int): Boolean = when (invocationType) {
         6 -> true // Native power-button integration follows the system assistant picker.
-        1 -> LspConfig.isAssistantNativeCircleEnabledXposed()
+        1 -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION)
         else -> false
     }
 
@@ -153,12 +167,8 @@ internal object NativeAssistantSessionRecovery {
                 val impl = ModernReflect.getObjectField(stub, "mImpl") ?: return@synchronized false
                 val context = ModernReflect.getObjectField(impl, "mContext") as? Context
                     ?: return@synchronized false
-                val selected = ModernReflect.callStaticMethod(
-                    Settings.Secure::class.java,
-                    "getStringForUser",
-                    context.contentResolver,
-                    "voice_interaction_service",
-                    userId,
+                val selected = getStringForUser.invoke(
+                    null, context.contentResolver, "voice_interaction_service", userId,
                 ) as? String
                 enabled(invocationType) &&
                     ModernReflect.getObjectField(stub, "mCurUser") == userId &&
@@ -178,7 +188,11 @@ internal object NativeAssistantSessionRecovery {
                 // Recreate the same selected implementation; never change the Assistant Role
                 // or force-stop the Google app and its unrelated services.
                 synchronized(stub) {
-                    ModernReflect.callMethod(stub, "switchImplementationIfNeeded", true)
+                    ModernReflect.findMethodExact(
+                        stub.javaClass,
+                        "switchImplementationIfNeeded",
+                        arrayOf(Boolean::class.javaPrimitiveType!!),
+                    ).invoke(stub, true)
                 }
                 HookLog.i(TAG, "Native Google show callback timed out/failed; rebuilding its binding")
                 waitForBinding(SystemClock.uptimeMillis() + BIND_TIMEOUT_MS)

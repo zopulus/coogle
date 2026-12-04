@@ -12,18 +12,17 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
-import androidx.core.content.edit
 import io.github.zopulus.coogle.ui.CoogleScreen
 import io.github.zopulus.coogle.ui.CoogleState
 import io.github.zopulus.coogle.ui.CompanionState
 import io.github.zopulus.coogle.ui.DialogKind
 import io.github.zopulus.coogle.ui.UiStyle
 import io.github.libxposed.service.XposedService
-import java.io.IOException
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
@@ -63,13 +62,13 @@ class MainActivity : ComponentActivity() {
             CoogleState.featureKeys.associateWith { FeatureConfig.requested(uiCache, it) } else emptyMap()
         val companion = runCatching { CompanionState.valueOf(uiCache.getString("companion", "UNKNOWN")!!) }
             .getOrDefault(CompanionState.UNKNOWN)
-        state = state.copy(features = cached, companion = companion,
-            assistant = AssistantSelection.summary(this), iconHidden = iconHidden())
+        state = state.copy(features = cached, companion = companion)
         SettingsConnection.connect(this)
         main.postDelayed(connectionTimeout, 700)
         setContent {
-            CoogleScreen(state, savingKeys, uiStyle, ::changeSetting, ::openAssistant, ::changeIconVisibility,
-                { showDialog(DialogKind.STATUS); if (state.connected == true) checkCompanion() }, ::openRepository,
+            CoogleScreen(state, savingKeys, uiStyle, ::changeSetting, ::grantMissingScopes,
+                ::openAssistant, ::changeIconVisibility,
+                { showDialog(DialogKind.COMPANION); if (state.connected == true) checkCompanion() }, ::openRepository,
                 ::confirmDialog, ::dismissDialog,
                 { showDialog(DialogKind.RESTART) }, ::changeUiStyle)
         }
@@ -84,7 +83,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         companionCheckedThisResume = false
-        state = state.copy(assistant = AssistantSelection.summary(this), iconHidden = iconHidden())
+        val scopes = if (preferences != null) SettingsConnection.grantedScopes() else state.grantedScopes
+        state = state.copy(assistant = AssistantSelection.summary(this), iconHidden = iconHidden(), grantedScopes = scopes)
         refreshKnownCompanion()
     }
 
@@ -112,10 +112,18 @@ class MainActivity : ComponentActivity() {
 
     private fun syncPreferences() {
         val settings = preferences ?: return
-        runCatching { CoogleState.featureKeys.associateWith { FeatureConfig.requested(settings, it) } }
+        runCatching {
+            if (settings.contains("screenshot_lens")) settings.edit { remove("screenshot_lens") }
+            CoogleState.featureKeys.associateWith { FeatureConfig.requested(settings, it) }
+        }
             .onSuccess { values ->
-                state = state.copy(connected = true, features = values)
+                state = state.copy(
+                    connected = true,
+                    features = values,
+                    grantedScopes = SettingsConnection.grantedScopes(),
+                )
                 uiCache.edit {
+                    if (uiCache.contains("screenshot_lens")) remove("screenshot_lens")
                     putBoolean("features_saved", true)
                     values.forEach { (key, value) -> putBoolean(key, value) }
                 }
@@ -123,7 +131,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshKnownCompanion() {
-        if (state.scopePending || companionCheckedThisResume) return
+        if (companionCheckedThisResume) return
         val settings = preferences ?: return
         if (state.companion != CompanionState.UNKNOWN ||
             runCatching { CompanionSettings.shouldCheck(settings) }.getOrDefault(false)) checkCompanion()
@@ -132,17 +140,27 @@ class MainActivity : ComponentActivity() {
     private fun changeSetting(key: String, enabled: Boolean) {
         if (!state.canChangeFeature(key, enabled) || preferences == null || key in savingKeys) return
         if (state.features[key] == enabled) return
-        if (enabled) SettingsConnection.requestScopes(key)
-        else saveSetting(key, false)
+        if (enabled && FeatureScopes.required(key).isNotEmpty()) SettingsConnection.requestScopes(key)
+        else saveSetting(key, enabled)
+    }
+
+    private fun grantMissingScopes(packages: List<String>) {
+        if (!state.canInteract || packages.isEmpty()) return
+        SettingsConnection.requestPackageScopes(packages)
     }
 
     fun onScopePending(pending: Boolean) {
         if (!isDestroyed) state = state.copy(scopePending = pending)
     }
 
-    fun onScopeResult(key: String, message: String?) {
+    fun onScopeResult(key: String?, errorRes: Int?) {
         if (isDestroyed) return
-        if (message != null) { error(message); return }
+        syncPreferences()
+        if (errorRes != null) { error(getString(errorRes)); return }
+        if (key == null) {
+            Toast.makeText(this, R.string.toast_scopes_granted, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!state.canChangeFeature(key, true) || preferences == null || key in savingKeys) return
         saveSetting(key, true)
     }
@@ -151,18 +169,18 @@ class MainActivity : ComponentActivity() {
         val settings = preferences ?: return
         if (key in savingKeys) return
         savingKeys += key
-        val executor = if (key == FeaturePolicy.HEY_GOOGLE || key == FeaturePolicy.WALLET) worker else settingsWorker
+        val executor = if (FeaturePolicy.requiresCompanion(key) || key == FeaturePolicy.WALLET) worker else settingsWorker
         executor.execute {
             var supportState: CompanionState? = null
             val result = runCatching {
-                if (key == FeaturePolicy.HEY_GOOGLE) {
-                    supportState = CompanionState.valueOf(CompanionSettings.INSTANCE.save(settings, enabled))
+                if (FeaturePolicy.requiresCompanion(key)) {
+                    supportState = CompanionState.valueOf(CompanionSettings.INSTANCE.save(settings, key, enabled))
                 } else if (key == FeaturePolicy.WALLET) {
                     WalletSettings.save(enabled, settings.getBoolean(key, false), WalletPayment(applicationContext), WalletNativeGesture(applicationContext)) { value ->
                         settings.edit().putBoolean(key, value).commit()
                     }
                 } else if (!FeatureConfig.save(settings, key, enabled)) {
-                    throw IOException("配置未保存，请检查 LSPosed 连接。")
+                    throw UserException(R.string.err_save_uncommitted)
                 }
             }
             runOnUiThread {
@@ -171,15 +189,17 @@ class MainActivity : ComponentActivity() {
                 result.onSuccess {
                     syncPreferences()
                     if (supportState != null) confirmCompanion(supportState)
-                }.onFailure { error(it, "配置保存失败，请重试。") }
+                    if (key == FeaturePolicy.ANDROID_AUTO) {
+                        Toast.makeText(this, R.string.toast_companion_reboot_needed, Toast.LENGTH_LONG).show()
+                    }
+                }.onFailure { error(it, R.string.err_save_failed) }
             }
         }
     }
 
     private fun checkCompanion() {
         val settings = preferences ?: return
-        if (state.busy || state.companionChecking || state.scopePending) return
-        companionCheckedThisResume = true
+        if (companionCheckedThisResume || state.busy || state.companionChecking || state.scopePending) return
         state = state.copy(companionChecking = true)
         worker.execute {
             val result = runCatching {
@@ -192,8 +212,7 @@ class MainActivity : ComponentActivity() {
                     syncPreferences()
                     confirmCompanion(installed)
                 }.onFailure {
-                    state = state.copy(companionError = failureMessage(it,
-                        "无法读取附属模块状态，请检查系统支持情况。"))
+                    state = state.copy(companionError = failureMessage(it, R.string.err_companion_status_check))
                 }
             }
         }
@@ -202,6 +221,7 @@ class MainActivity : ComponentActivity() {
     private fun installCompanion() {
         val settings = preferences ?: return
         if (state.busy || state.restarting || state.scopePending || state.companionChecking) return
+        companionCheckedThisResume = false
         state = state.beginCompanionInstall()
         worker.execute {
             val result = runCatching {
@@ -218,14 +238,15 @@ class MainActivity : ComponentActivity() {
                     // Without root, the cached installation status cannot be reconfirmed.
                     if (it is RootShell.Failure && (it.reason == RootShell.Reason.AUTHORIZATION ||
                         it.reason == RootShell.Reason.UNAVAILABLE))
-                        state = state.copy(companionError = failureMessage(it, "无法读取附属模块状态。"))
-                    error(it, "附属模块安装失败，请检查 KernelSU 是否正常运行。")
+                        state = state.copy(companionError = failureMessage(it, R.string.err_companion_status))
+                    error(it, R.string.err_companion_install_failed)
                 }
             }
         }
     }
 
     private fun confirmCompanion(value: CompanionState) {
+        companionCheckedThisResume = true
         state = state.copy(companion = value, companionError = "")
         uiCache.edit { putString("companion", value.name) }
     }
@@ -245,14 +266,14 @@ class MainActivity : ComponentActivity() {
                 if (isDestroyed) return@runOnUiThread
                 state = state.copy(restarting = false)
                 result.onSuccess {
-                    Toast.makeText(this, "作用域已重启，请重新打开对应应用。", Toast.LENGTH_LONG).show()
-                }.onFailure { error(it, "无法重启作用域，请检查系统支持情况。") }
+                    Toast.makeText(this, R.string.toast_scopes_restarted, Toast.LENGTH_LONG).show()
+                }.onFailure { error(it, R.string.err_restart_scopes_failed) }
             }
         }
     }
 
     private fun openAssistant() {
-        runCatching { AssistantSelection.open(this) }.onFailure { error("无法打开系统语音助理选择页面。") }
+        runCatching { AssistantSelection.open(this) }.onFailure { error(getString(R.string.err_open_assistant_failed)) }
     }
 
     private fun iconHidden() = packageManager.getComponentEnabledSetting(ComponentName(this, "$packageName.Launcher")) ==
@@ -268,11 +289,11 @@ class MainActivity : ComponentActivity() {
                 if (hidden) PackageManager.COMPONENT_ENABLED_STATE_DISABLED else PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                 PackageManager.DONT_KILL_APP)
             state = state.copy(iconHidden = hidden)
-        }.onFailure { error("无法修改桌面图标状态。") }
+        }.onFailure { error(getString(R.string.err_launcher_icon_failed)) }
     }
 
     private fun confirmDialog() {
-        if (state.dialog == DialogKind.STATUS) {
+        if (state.dialog == DialogKind.COMPANION) {
             installCompanion()
             return
         }
@@ -288,20 +309,22 @@ class MainActivity : ComponentActivity() {
     private fun showDialog(kind: DialogKind) { state = state.copy(dialog = kind) }
     private fun dismissDialog() { state = state.copy(dialog = DialogKind.NONE) }
     private fun error(message: String) { state = state.copy(dialog = DialogKind.ERROR, dialogText = message) }
-    private fun error(failure: Throwable, fallback: String) {
+    private fun error(failure: Throwable, @StringRes fallbackRes: Int) {
         state = state.copy(dialog = if (failure is RootShell.Failure &&
             failure.reason == RootShell.Reason.AUTHORIZATION) DialogKind.ROOT_REQUIRED else DialogKind.ERROR,
-            dialogText = failureMessage(failure, fallback))
+            dialogText = failureMessage(failure, fallbackRes))
     }
-    private fun failureMessage(failure: Throwable, fallback: String): String {
-        if (failure is RootShell.Failure) return failure.message ?: fallback
-        // Only our explicit, localized I/O errors are user-facing; platform exceptions may be English.
-        return if (failure is IOException && failure.message?.any { it in '\u4e00'..'\u9fff' } == true)
-            failure.message!! else fallback
+    private fun failureMessage(failure: Throwable, @StringRes fallbackRes: Int): String = when (failure) {
+        is RootShell.Failure -> getString(failure.messageRes())
+        is UserException -> getString(failure.messageRes)
+        else -> getString(fallbackRes)
     }
     private fun openRepository() {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/zopulus/coogle"))) }
-            .onFailure { error("请使用浏览器打开 github.com/zopulus/coogle。") }
+            .onFailure { error(getString(R.string.err_open_repo_failed)) }
     }
 
+    private inline fun SharedPreferences.edit(block: SharedPreferences.Editor.() -> Unit) {
+        edit().apply(block).apply()
+    }
 }

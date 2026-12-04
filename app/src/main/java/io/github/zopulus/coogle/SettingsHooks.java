@@ -6,14 +6,23 @@ import static io.github.zopulus.coogle.HookInstaller.booleanMethod;
 
 final class SettingsHooks {
     static void installGoogleSettingsEntry(HookInstaller hooks, ClassLoader loader) {
-        if (!FeatureConfig.enabled(FeaturePolicy.GOOGLE_ENTRY)) return;
-        try {
-            Class<?> controller=target(loader,"com.oplus.settings.feature.homepage.controller.GooglePreferenceController");
-            for (Method method:controller.getDeclaredMethods()) {
-                if (method.getName().equals("getAvailabilityStatus") && method.getReturnType()==int.class)
-                    hooks.install(method,chain -> FeatureConfig.enabled(FeaturePolicy.GOOGLE_ENTRY) ? 0 : chain.proceed());
-            }
-        } catch (Throwable failure) { hooks.error("Google Settings entry hook unavailable",failure); }
+        int hooked = 0;
+        for (String className : new String[] {
+                "com.oplus.settings.feature.homepage.controller.GooglePreferenceController",
+                "com.oplus.settings.feature.homepage.TopLevelGoogleAccountPreferenceController" }) {
+            try {
+                Class<?> controller = target(loader, className);
+                for (Method method : controller.getDeclaredMethods()) {
+                    if (method.getName().equals("getAvailabilityStatus") && method.getReturnType() == int.class
+                            && method.getParameterCount() == 0) {
+                        hooks.install(method, chain -> FeatureConfig.enabled(FeaturePolicy.GOOGLE_ENTRY) ? 0 : chain.proceed());
+                        hooked++;
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (hooked > 0) hooks.info("Settings Google entry controller hook installed; controllers=" + hooked);
+        else hooks.error("Google Settings entry hook unavailable", new NoSuchMethodException());
     }
 
     static void installSettingsHiddenSupport(HookInstaller hooks, ClassLoader loader) {

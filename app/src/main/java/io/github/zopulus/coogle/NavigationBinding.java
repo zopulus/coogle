@@ -6,6 +6,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -41,7 +42,7 @@ final class NavigationBinding {
         for (int i = 0; i < 4; i++) gates.add(new DexMethod(lines[i]).getMethodInstance(loader));
         Field holder = new DexField(lines[4]).getFieldInstance(loader);
         for (int i = 5; i < 8; i++) predicates.add(new DexMethod(lines[i]).getMethodInstance(loader));
-        if (gates.stream().distinct().count() != 4) return null;
+        if (new HashSet<>(gates).size() != 4) return null;
         for (Method gate : gates) {
             if (gate.getReturnType() != boolean.class || gate.getParameterCount() != 0
                     || !Modifier.isStatic(gate.getModifiers()) || Modifier.isNative(gate.getModifiers())) return null;

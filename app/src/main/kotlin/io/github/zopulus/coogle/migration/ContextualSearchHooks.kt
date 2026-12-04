@@ -5,20 +5,21 @@ import android.content.Context
 import android.os.Binder
 import android.os.IBinder
 import android.os.Process
-import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
-import io.github.zopulus.coogle.migration.compat.ModernMethodHook as XC_MethodHook
-import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
+import io.github.zopulus.coogle.FeatureConfig
+import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookContextualSearchSystemFeature
-import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_UI_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_APP_PACKAGE
+import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_UI_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.findSystemContext
-import io.github.zopulus.coogle.migration.AssistantRuntime.log
 import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
+import io.github.zopulus.coogle.migration.AssistantRuntime.log
 import io.github.zopulus.coogle.migration.AssistantRuntime.systemContext
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
+import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 
 internal object ContextualSearchHooks {
     fun hookContextualSearch(packageName: String, classLoader: ClassLoader) {
-        if (LspConfig.isAssistantNativeCircleEnabledXposed()) {
+        if (isCircleFeatureEnabled()) {
             hookContextualSearchSystemFeature(packageName, classLoader)
         }
         if (contextualSearchConfigId == null) {
@@ -29,20 +30,18 @@ internal object ContextualSearchHooks {
             val key = "$packageName:contextual-search-config:${cls.name}"
             if (!installedHooks.add(key)) return@let
             runCatching {
-                XposedHelpers.findAndHookMethod(
+                val method = XposedHelpers.findMethodExact(
                     cls,
                     "deviceHasConfigString",
                     arrayOf(Context::class.java, Integer.TYPE),
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            if (!isCircleFeatureEnabled()) return
-                            val resId = param.args.getOrNull(1) as? Int ?: return
-                            if (resId == contextualSearchConfigId) {
-                                param.result = true
-                            }
-                        }
-                    }
                 )
+                XposedBridge.hookInterceptor(method) { chain ->
+                    if (isCircleFeatureEnabled() && chain.getArg(1) == contextualSearchConfigId) {
+                        true
+                    } else {
+                        chain.proceed()
+                    }
+                }
             }.onFailure {
                 installedHooks.remove(key)
                 log("Failed to hook contextual search config check", it)
@@ -51,12 +50,13 @@ internal object ContextualSearchHooks {
 
         XposedHelpers.findClassIfExists(
             "com.android.server.contextualsearch.ContextualSearchManagerService",
-            classLoader
+            classLoader,
         )?.let { cls ->
             hookContextualSearchService(cls)
             cls.declaredClasses.forEach(::hookContextualSearchService)
         }
     }
+
     private fun hookContextualSearchService(cls: Class<*>) {
         val key = "contextual:${cls.name}"
         if (!installedHooks.add(key)) return
@@ -65,37 +65,35 @@ internal object ContextualSearchHooks {
                 cls.declaredMethods
                     .filter { it.name == "getContextualSearchPackageName" }
                     .forEach { method ->
-                        XposedBridge.hookMethod(
-                            method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
-                                    if (isCircleFeatureEnabled()) {
-                                        param.result = GOOGLE_APP_PACKAGE
-                                    }
-                                }
-                            }
-                        )
+                        XposedBridge.hookInterceptor(method) { chain ->
+                            if (isCircleFeatureEnabled()) GOOGLE_APP_PACKAGE else chain.proceed()
+                        }
                     }
                 cls.declaredMethods
                     .filter { it.name == "enforcePermission" }
                     .forEach { method ->
-                        XposedBridge.hookMethod(
-                            method,
-                            object : XC_MethodHook() {
-                                override fun beforeHookedMethod(param: MethodHookParam) {
-                                    if (isCircleFeatureEnabled() &&
-                                        isTrustedContextualSearchCaller()
-                                    ) {
-                                        param.result = null
-                                    }
-                                }
+                        XposedBridge.hookInterceptor(method) { chain ->
+                            if (isCircleFeatureEnabled() && isTrustedContextualSearchCaller()) {
+                                null
+                            } else {
+                                chain.proceed()
                             }
-                        )
+                        }
                     }
                 cls.declaredMethods
                     .filter { it.name == "startContextualSearch" }
                     .forEach { method ->
-                        XposedBridge.hookMethod(method, ContextualSearchIdentityHook)
+                        XposedBridge.hookInterceptor(method) { chain ->
+                            if (!isCircleFeatureEnabled() || !isTrustedContextualSearchCaller()) {
+                                return@hookInterceptor chain.proceed()
+                            }
+                            val token = Binder.clearCallingIdentity()
+                            try {
+                                chain.proceed()
+                            } finally {
+                                Binder.restoreCallingIdentity(token)
+                            }
+                        }
                     }
             }
         }.onFailure {
@@ -103,19 +101,7 @@ internal object ContextualSearchHooks {
             log("Failed to hook contextual search service ${cls.name}", it)
         }
     }
-    private object ContextualSearchIdentityHook : XC_MethodHook() {
-        private val identity = ThreadLocal<Long?>()
 
-        override fun beforeHookedMethod(param: MethodHookParam) {
-            if (!isCircleFeatureEnabled() || !isTrustedContextualSearchCaller()) return
-            identity.set(Binder.clearCallingIdentity())
-        }
-
-        override fun afterHookedMethod(param: MethodHookParam) {
-            identity.get()?.let(Binder::restoreCallingIdentity)
-            identity.remove()
-        }
-    }
     fun triggerCircleToSearchC17(): Boolean {
         val token = Binder.clearCallingIdentity()
         return runCatching {
@@ -133,34 +119,48 @@ internal object ContextualSearchHooks {
             Binder.restoreCallingIdentity(token)
         }.getOrDefault(false)
     }
+
     private class ContextualSearchApi {
         val getService = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
         val asInterface = Class.forName("android.app.contextualsearch.IContextualSearchManager\$Stub")
             .getMethod("asInterface", IBinder::class.java)
         val start = Class.forName("android.app.contextualsearch.IContextualSearchManager")
-            .getMethod("startContextualSearch", Int::class.javaPrimitiveType,
-                Class.forName("android.app.contextualsearch.ContextualSearchConfig"))
+            .getMethod(
+                "startContextualSearch",
+                Int::class.javaPrimitiveType,
+                Class.forName("android.app.contextualsearch.ContextualSearchConfig"),
+            )
     }
+
     // A failed lazy initialization remains retryable when framework classes become available.
     private val contextualSearchApi by lazy { ContextualSearchApi() }
+
     private fun findContextualSearchConfigId(classLoader: ClassLoader): Int? {
         return runCatching {
             val cls = XposedHelpers.findClass("com.android.internal.R\$string", classLoader)
-            XposedHelpers.getStaticIntField(cls, "config_defaultContextualSearchPackageName")
+            XposedHelpers.findField(cls, "config_defaultContextualSearchPackageName").getInt(null)
         }.getOrNull()
     }
+
     private fun isCircleFeatureEnabled(): Boolean {
-        return LspConfig.isAssistantNativeCircleEnabledXposed()
+        return FeatureConfig.enabled(FeaturePolicy.NAVIGATION)
     }
+
     private fun isTrustedContextualSearchCaller(): Boolean {
         val uid = Binder.getCallingUid()
         if (uid == Process.SYSTEM_UID) return true
+        val cached = trustedSysUiUid
+        if (cached > 0) return uid == cached
         return runCatching {
             val context = systemContext ?: findSystemContext() ?: return@runCatching false
-            context.packageManager.getPackagesForUid(uid)
-                ?.contains(SYSTEM_UI_PACKAGE) == true
+            val sysUiUid = context.packageManager.getApplicationInfo(SYSTEM_UI_PACKAGE, 0).uid
+            if (sysUiUid > 0) trustedSysUiUid = sysUiUid
+            uid == sysUiUid
         }.getOrDefault(false)
     }
+
     @Volatile
     private var contextualSearchConfigId: Int? = null
+    @Volatile
+    private var trustedSysUiUid: Int = -1
 }

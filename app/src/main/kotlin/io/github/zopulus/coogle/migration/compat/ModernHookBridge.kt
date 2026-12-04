@@ -2,14 +2,22 @@
 package io.github.zopulus.coogle.migration.compat
 
 import io.github.libxposed.api.XposedInterface
+import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 
-/**
- * ONextBox's independently designed adapter from its before/after callbacks to
- * the API 102 interceptor chain.
- */
+/** Process-local API 102 module handle and transactional hook installation helpers. */
 internal object ModernHookBridge {
+    @Volatile
+    private var module: XposedModule? = null
     private val installingHandles = ThreadLocal<MutableList<XposedInterface.HookHandle>>()
+
+    fun attach(module: XposedModule) {
+        this.module = module
+    }
+
+    fun requireModule(): XposedModule = checkNotNull(module) {
+        "Modern Xposed runtime is not attached"
+    }
 
     /** Roll back an incomplete group; bookkeeping runs only during installation. */
     fun <T> atomic(block: () -> T): T {
@@ -32,95 +40,27 @@ internal object ModernHookBridge {
         }
     }
 
-    fun hookMethod(
+    fun hookInterceptor(
         executable: Executable,
-        callback: ModernMethodHook,
+        callback: XposedInterface.Hooker,
     ): XposedInterface.HookHandle {
         executable.isAccessible = true
-        val module = ModernHookRuntime.requireModule()
-        return module
+        return requireModule()
             .hook(executable)
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept { chain -> intercept(chain, callback) }
+            .intercept(callback)
             .also { installingHandles.get()?.add(it) }
     }
 
-    fun hookAllMethods(
+    fun hookAllInterceptors(
         hookClass: Class<*>,
         methodName: String,
-        callback: ModernMethodHook,
+        callback: XposedInterface.Hooker,
     ): Set<XposedInterface.HookHandle> = atomic {
         hookClass.declaredMethods
             .asSequence()
             .filter { it.name == methodName }
-            .map { hookMethod(it, callback) }
+            .map { hookInterceptor(it, callback) }
             .toSet()
-    }
-
-    fun hookAllConstructors(
-        hookClass: Class<*>,
-        callback: ModernMethodHook,
-    ): Set<XposedInterface.HookHandle> = atomic {
-        hookClass.declaredConstructors
-            .asSequence()
-            .map { hookMethod(it, callback) }
-            .toSet()
-    }
-
-    private fun intercept(
-        chain: XposedInterface.Chain,
-        callback: ModernMethodHook,
-    ): Any? {
-        val param = ModernMethodHook.MethodHookParam(
-            method = chain.executable,
-            thisObject = chain.thisObject,
-            args = chain.args.toTypedArray(),
-        )
-
-        val beforeSucceeded = runCallback("before", chain.executable) {
-            callback.beforeHookedMethod(param)
-        }
-        if (!beforeSucceeded) param.resetAfterBeforeFailure()
-
-        var result: Any? = null
-        var throwable: Throwable? = null
-        if (param.returnEarly) {
-            result = param.result
-            throwable = param.throwable
-        } else {
-            try {
-                result = chain.proceed(param.args)
-            } catch (error: Throwable) {
-                throwable = error
-            }
-        }
-
-        param.beginAfter(result, throwable)
-        val originalOutcome = param.snapshotOutcome()
-        val afterSucceeded = runCallback("after", chain.executable) {
-            callback.afterHookedMethod(param)
-        }
-        if (!afterSucceeded) param.restoreOutcome(originalOutcome)
-        return param.resultOrThrow()
-    }
-
-    private inline fun runCallback(
-        phase: String,
-        executable: Executable,
-        block: () -> Unit,
-    ): Boolean {
-        return runCatching(block).fold(
-            onSuccess = { true },
-            onFailure = { error ->
-                ModernHookRuntime.log(
-                    priority = android.util.Log.ERROR,
-                    tag = "AssistantBridge-LSP",
-                    message = "$phase callback failed: ${executable.declaringClass.name}#${executable.name}",
-                    throwable = error,
-                )
-                false
-            },
-        )
     }
 }
-

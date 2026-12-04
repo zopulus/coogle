@@ -7,21 +7,18 @@ import static io.github.zopulus.coogle.HookInstaller.target;
 import static io.github.zopulus.coogle.HookInstaller.booleanMethod;
 
 final class SearchBarHooks {
-    static void install(HookInstaller hooks, ClassLoader loader, String apkPath, String dataDir) {
+    static void install(HookInstaller hooks, ClassLoader loader, AppDexTargets targets) {
         if (!FeatureConfig.enabled(FeaturePolicy.SEARCH_BAR)) return;
-        int firstHandle = hooks.mark();
-        try {
+        hooks.runAtomic("Google search bar unavailable; partial hooks removed", () -> {
             Class<?> feature;
             try { feature=target(loader,"com.android.common.config.FeatureOption"); }
             catch (ClassNotFoundException renamed) {
-                try (var targets = new AppDexTargets(loader, apkPath, dataDir)) {
-                    SearchBarBinding binding = targets.resolveSearchBar();
-                    if (binding == null) {
-                        hooks.info("SEARCH_BAR skip: launcher features not uniquely found");
-                        return;
-                    }
-                    installRenamed(hooks, binding);
+                SearchBarBinding binding = targets.resolveSearchBar();
+                if (binding == null) {
+                    hooks.info("SEARCH_BAR skip: launcher features not uniquely found");
+                    return;
                 }
+                installRenamed(hooks, binding);
                 return;
             }
             Method query=booleanMethod(feature,"getHasQsbAtBottomFeature");
@@ -44,10 +41,7 @@ final class SearchBarHooks {
                 if (FeatureConfig.enabled(FeaturePolicy.SEARCH_BAR)) export.setBoolean(null,true);
                 return result;
             });
-        } catch (Throwable failure) {
-            hooks.unhookSince(firstHandle);
-            hooks.error("Google search bar unavailable; partial hooks removed",failure);
-        }
+        });
     }
 
     private static void installRenamed(HookInstaller hooks, SearchBarBinding binding) {

@@ -6,6 +6,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 
 def build():
+    version = dict(line.split('=', 1) for line in (ROOT.parent / 'version.properties').read_text(encoding='utf-8').splitlines())
     sdk = Path(os.environ['ANDROID_HOME'])
     tools = sdk / 'build-tools/36.0.0'
     java = Path(os.environ['JAVA_HOME']) / 'bin/java.exe'
@@ -21,6 +22,8 @@ def build():
     subprocess.run([str(tools/'aapt2.exe'), 'link', '-o', str(unsigned),
                     '-I', str(sdk/'platforms/android-37.0/android.jar'),
                     '--manifest', str(source/'AndroidManifest.xml'),
+                    '--version-code', version['versionCode'],
+                    '--version-name', version['versionName'],
                     '--auto-add-overlay', str(compiled)], check=True)
     # Use the same local debug certificate as the app; the static product overlay
     # needs no runtime enable command and does not contain executable code.
