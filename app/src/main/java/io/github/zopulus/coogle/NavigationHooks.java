@@ -35,9 +35,13 @@ final class NavigationHooks {
             Method supported = booleanMethod(instance, "isSupportCircleToSearchHandle");
             controller.getDeclaredMethod("init");
             companion.getDeclaredMethod("e", int.class, Context.class);
-            // Only these three methods change behavior. Native event handlers and dispatch remain original.
+            // Only these methods change behavior. Native event handlers and dispatch remain original.
             hooks.install(circle, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
             hooks.install(hidden, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
+            try {
+                Method gemini = booleanMethod(features, "isSupportGemini");
+                hooks.install(gemini, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
+            } catch (NoSuchMethodException ignored) {}
             installSupportGate(hooks, supported, navigation);
             // Only inspected callers of the three gates need ART inlining invalidated.
             int deoptimized = hooks.deoptimizeCallers(controller, "init", "onChange", "isEducationNeeded", "isEducationShowing",

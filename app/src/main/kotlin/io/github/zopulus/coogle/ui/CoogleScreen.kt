@@ -10,11 +10,14 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,12 +27,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -55,6 +60,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.TwoRowsTopAppBar
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberTopAppBarState
@@ -66,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,7 +81,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -92,6 +100,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Card as CouiCard
@@ -105,8 +114,10 @@ import io.github.suqi8.coui.kmp.basic.IconButton as CouiIconButton
 import io.github.suqi8.coui.kmp.basic.Scaffold as CouiScaffold
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior as CouiScrollBehavior
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar as CouiSmallTopAppBar
+import io.github.suqi8.coui.kmp.basic.Switch as CouiSwitch
 import io.github.suqi8.coui.kmp.basic.TagView
 import io.github.suqi8.coui.kmp.basic.TagViewDefaults
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
 import io.github.suqi8.coui.kmp.basic.TopAppBar as CouiTopAppBar
 import io.github.suqi8.coui.kmp.basic.TopTips
 import io.github.suqi8.coui.kmp.basic.VerticalScrollBar
@@ -131,7 +142,6 @@ import io.github.suqi8.coui.kmp.icon.extended.Unlock
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
@@ -204,51 +214,108 @@ fun CoogleScreen(
     onAssistant: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
-    onAbout: () -> Unit,
+    onInfo: (DialogKind) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onAutoCheckUpdateChange: (Boolean) -> Unit,
+    onDismissUpdate: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onDialogConfirm: () -> Unit,
     onDialogDismiss: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
+    var subPage by rememberSaveable { mutableStateOf(SubPage.NONE) }
+    val popSubPage = {
+        subPage = when (subPage) {
+            SubPage.OPEN_SOURCE -> SubPage.ABOUT
+            else -> SubPage.NONE
+        }
+    }
     val restartEnabled = state.canInteract && savingKeys.isEmpty()
+    val backEnabled = state.dialog == DialogKind.NONE &&
+        state.availableUpdate == null && !state.busy && !state.restarting
     CoogleTheme(style) {
+        val updateBackdrop = if (style == UiStyle.COUI) rememberPageBackdrop() else null
+        var updateClosing by remember { mutableStateOf(false) }
+        val captureUpdateBackdrop = updateBackdrop != null && (state.availableUpdate != null || updateClosing)
+        val rootContent: @Composable () -> Unit = {
+            Box(Modifier.fillMaxSize()) {
+                CooglePredictiveBackStack(
+                    currentPage = subPage,
+                    style = style,
+                    backEnabled = backEnabled,
+                    onPop = popSubPage,
+                    modifier = if (captureUpdateBackdrop) Modifier.layerBackdrop(updateBackdrop) else Modifier,
+                ) { page ->
+                    when (page) {
+                        SubPage.NONE -> if (style == UiStyle.COUI) {
+                            CouiCoogleApp(
+                                initialTab = selectedTab,
+                                onTabChange = { selectedTab = it },
+                                state = state,
+                                savingKeys = savingKeys,
+                                restartEnabled = restartEnabled,
+                                onSetting = onSetting,
+                                onGrantMissingScopes = onGrantMissingScopes,
+                                onAssistant = onAssistant,
+                                onIconVisibility = onIconVisibility,
+                                onCompanion = onCompanion,
+                                onInfo = onInfo,
+                                onAbout = { subPage = SubPage.ABOUT },
+                                onRestart = onRestart,
+                                onUiStyle = onUiStyle,
+                                onDialogConfirm = onDialogConfirm,
+                                onDialogDismiss = onDialogDismiss,
+                            )
+                        } else {
+                            MaterialCoogleApp(
+                                initialTab = selectedTab,
+                                onTabChange = { selectedTab = it },
+                                state = state,
+                                savingKeys = savingKeys,
+                                restartEnabled = restartEnabled,
+                                onSetting = onSetting,
+                                onGrantMissingScopes = onGrantMissingScopes,
+                                onAssistant = onAssistant,
+                                onIconVisibility = onIconVisibility,
+                                onCompanion = onCompanion,
+                                onInfo = onInfo,
+                                onAbout = { subPage = SubPage.ABOUT },
+                                onRestart = onRestart,
+                                onUiStyle = onUiStyle,
+                                onDialogConfirm = onDialogConfirm,
+                                onDialogDismiss = onDialogDismiss,
+                            )
+                        }
+                        SubPage.ABOUT -> AboutPage(
+                            checkingUpdate = state.checkingUpdate,
+                            autoCheckUpdate = state.autoCheckUpdate,
+                            onBack = popSubPage,
+                            onCheckUpdate = onCheckUpdate,
+                            onAutoCheckUpdateChange = onAutoCheckUpdateChange,
+                            onOpenLicenses = { subPage = SubPage.OPEN_SOURCE },
+                            onOpenUrl = onOpenUrl,
+                        )
+                        SubPage.OPEN_SOURCE -> OpenSourcePage(
+                            onBack = popSubPage,
+                            onOpenUrl = onOpenUrl,
+                        )
+                    }
+                }
+                UpdateAvailableDialog(
+                    update = state.availableUpdate,
+                    backdrop = updateBackdrop,
+                    onClosingChange = { updateClosing = it },
+                    onDismiss = onDismissUpdate,
+                    onOpenUrl = onOpenUrl,
+                )
+            }
+        }
         if (style == UiStyle.COUI) {
-            CouiCoogleApp(
-                initialTab = selectedTab,
-                onTabChange = { selectedTab = it },
-                state = state,
-                savingKeys = savingKeys,
-                restartEnabled = restartEnabled,
-                onSetting = onSetting,
-                onGrantMissingScopes = onGrantMissingScopes,
-                onAssistant = onAssistant,
-                onIconVisibility = onIconVisibility,
-                onCompanion = onCompanion,
-                onAbout = onAbout,
-                onRestart = onRestart,
-                onUiStyle = onUiStyle,
-                onDialogConfirm = onDialogConfirm,
-                onDialogDismiss = onDialogDismiss,
-            )
+            CouiScaffold(modifier = Modifier.fillMaxSize()) { _ -> rootContent() }
         } else {
-            MaterialCoogleApp(
-                initialTab = selectedTab,
-                onTabChange = { selectedTab = it },
-                state = state,
-                savingKeys = savingKeys,
-                restartEnabled = restartEnabled,
-                onSetting = onSetting,
-                onGrantMissingScopes = onGrantMissingScopes,
-                onAssistant = onAssistant,
-                onIconVisibility = onIconVisibility,
-                onCompanion = onCompanion,
-                onAbout = onAbout,
-                onRestart = onRestart,
-                onUiStyle = onUiStyle,
-                onDialogConfirm = onDialogConfirm,
-                onDialogDismiss = onDialogDismiss,
-            )
+            rootContent()
         }
     }
 }
@@ -265,6 +332,7 @@ private fun CouiCoogleApp(
     onAssistant: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
+    onInfo: (DialogKind) -> Unit,
     onAbout: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
@@ -307,74 +375,100 @@ private fun CouiCoogleApp(
                     }
                 },
             ) { bottomBarPadding ->
-                HorizontalPager(
-                    state = pager,
-                    modifier = Modifier.fillMaxSize()
-                        .then(if (rootBackdrop != null) Modifier.layerBackdrop(rootBackdrop) else Modifier),
-                ) { page ->
-                    when (MainTab.entries[page]) {
-                        MainTab.HOME -> CouiHomeTab(
-                            state = state,
-                            bottomBarPadding = bottomBarPadding,
-                            onGrantMissingScopes = onGrantMissingScopes,
-                            onAssistant = onAssistant,
-                            onCompanion = onCompanion,
-                            onOpenFeatures = { openTab(MainTab.FEATURES) },
-                        )
-                        MainTab.FEATURES -> CouiFeaturesTab(
-                            state = state,
-                            savingKeys = savingKeys,
-                            bottomBarPadding = bottomBarPadding,
-                            restartEnabled = restartEnabled,
-                            onSetting = onSetting,
-                            onGrantMissingScopes = onGrantMissingScopes,
-                            onRestart = onRestart,
-                        )
-                        MainTab.SETTINGS -> CouiSettingsTab(
-                            state = state,
-                            savingKeys = savingKeys,
-                            bottomBarPadding = bottomBarPadding,
-                            restartEnabled = restartEnabled,
-                            onSetting = onSetting,
-                            onCompanion = onCompanion,
-                            onRestart = onRestart,
-                            onUiStyle = onUiStyle,
-                            onIconVisibility = onIconVisibility,
-                            onAbout = onAbout,
-                        )
+                Box(Modifier.fillMaxSize()) {
+                    HorizontalPager(
+                        state = pager,
+                        modifier = Modifier.fillMaxSize()
+                            .then(if (rootBackdrop != null) Modifier.layerBackdrop(rootBackdrop) else Modifier),
+                    ) { page ->
+                        when (MainTab.entries[page]) {
+                            MainTab.HOME -> CouiHomeTab(
+                                state = state,
+                                bottomBarPadding = bottomBarPadding,
+                                restartEnabled = restartEnabled,
+                                onGrantMissingScopes = onGrantMissingScopes,
+                                onAssistant = onAssistant,
+                                onCompanion = onCompanion,
+                                onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
+                                onRestart = onRestart,
+                                onOpenFeatures = { openTab(MainTab.FEATURES) },
+                            )
+                            MainTab.FEATURES -> CouiFeaturesTab(
+                                state = state,
+                                savingKeys = savingKeys,
+                                bottomBarPadding = bottomBarPadding,
+                                restartEnabled = restartEnabled,
+                                onSetting = onSetting,
+                                onHeyGoogleInfo = { onInfo(DialogKind.HEY_GOOGLE_INFO) },
+                                onGrantMissingScopes = onGrantMissingScopes,
+                                onRestart = onRestart,
+                            )
+                            MainTab.SETTINGS -> CouiSettingsTab(
+                                state = state,
+                                savingKeys = savingKeys,
+                                bottomBarPadding = bottomBarPadding,
+                                restartEnabled = restartEnabled,
+                                onSetting = onSetting,
+                                onCompanion = onCompanion,
+                                onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
+                                onRestart = onRestart,
+                                onUiStyle = onUiStyle,
+                                onIconVisibility = onIconVisibility,
+                                onAbout = onAbout,
+                            )
+                        }
                     }
+                    CouiCoogleDialog(state, savingKeys.isNotEmpty(), onDialogConfirm, onDialogDismiss)
+                    CouiCoogleLoadingDialog(state)
                 }
             }
-            CouiCoogleDialog(state, savingKeys.isNotEmpty(), onDialogConfirm, onDialogDismiss)
-            CouiCoogleLoadingDialog(state)
         }
     }
 }
 
 @Composable
-private fun CouiPageScaffold(
+internal fun CouiPageScaffold(
     title: String,
     subtitle: String = "",
+    onBack: (() -> Unit)? = null,
     showRestart: Boolean = false,
     restartEnabled: Boolean = false,
     onRestart: () -> Unit = {},
+    overlayActive: Boolean = false,
     content: @Composable (PaddingValues, CouiScrollBehavior, Dp) -> Unit,
 ) {
     val scrollBehavior = COUIScrollBehavior()
     val backdrop = rememberPageBackdrop()
-    val popup = rememberPopupMaterialBlur(backdrop)
+    val scrollOffsetPx = scrollBehavior.glowScrollOffsetPx()
+    val scrolled = scrollOffsetPx > 0.5f
+    val captureBackdrop = backdrop != null && (scrolled || overlayActive)
+    val showGlow = backdrop != null && scrolled
+    val popup = LocalPopupMaterialBlur.current ?: rememberPopupMaterialBlur(if (captureBackdrop) backdrop else null)
     val colors = COUITheme.colorScheme
-    val barColor = if (backdrop == null) colors.backgroundWithCard else Color.Transparent
+    val barColor = if (showGlow) Color.Transparent else colors.backgroundWithCard
     val restartLabel = stringResource(R.string.action_restart_scopes)
-    val glow: (@Composable BoxScope.() -> Unit)? = backdrop?.let { layer ->
+    val backLabel = stringResource(R.string.action_back)
+    val glow: (@Composable BoxScope.() -> Unit)? = if (showGlow) {
         {
             TopAppBarGlow(
-                backdrop = layer,
-                scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
+                backdrop = backdrop,
+                scrollOffsetPx = scrollOffsetPx,
                 isDark = colors.isDark,
                 baseColor = colors.backgroundWithCard,
                 enabled = true,
             )
+        }
+    } else null
+    val navIcon: @Composable () -> Unit = {
+        if (onBack != null) {
+            CouiIconButton(onClick = onBack) {
+                CouiIcon(
+                    ControlIcons.CouiBack,
+                    backLabel,
+                    Modifier.size(24.dp),
+                    tint = colors.labelPrimary,
+                )
+            }
         }
     }
     val barActions: @Composable RowScope.() -> Unit = {
@@ -390,15 +484,11 @@ private fun CouiPageScaffold(
             }
         }
     }
-    val windowInfo = LocalWindowInfo.current
-    val containerSize = windowInfo.containerSize
-    val windowDpSize = windowInfo.containerDpSize
+    val windowDpSize = LocalWindowInfo.current.containerDpSize
     val horizontalPadding = COUILayoutGrid.margin(
         windowDpSize.width, windowDpSize.height, COUILayoutGrid.MarginType.Small
     )
-    val wide = with(LocalDensity.current) {
-        containerSize.width.toDp() >= 840.dp || (containerSize.width.toDp() >= 600.dp && containerSize.height < containerSize.width)
-    }
+    val wide = windowDpSize.width >= 840.dp || (windowDpSize.width >= 600.dp && windowDpSize.height < windowDpSize.width)
     CouiScaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -408,6 +498,7 @@ private fun CouiPageScaffold(
                         title = title,
                         subtitle = subtitle,
                         color = barColor,
+                        navigationIcon = navIcon,
                         actions = barActions,
                         glow = glow,
                     )
@@ -417,6 +508,7 @@ private fun CouiPageScaffold(
                         subtitle = subtitle,
                         color = barColor,
                         scrollBehavior = scrollBehavior,
+                        navigationIcon = navIcon,
                         actions = barActions,
                         glow = glow,
                     )
@@ -424,7 +516,7 @@ private fun CouiPageScaffold(
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+        Box(Modifier.fillMaxSize().then(if (captureBackdrop) Modifier.layerBackdrop(backdrop) else Modifier)) {
             CompositionLocalProvider(LocalPageBackdrop provides backdrop, LocalPopupMaterialBlur provides popup) {
                 content(padding, scrollBehavior, horizontalPadding)
             }
@@ -433,7 +525,7 @@ private fun CouiPageScaffold(
 }
 
 @Composable
-private fun CouiPageList(
+internal fun CouiPageList(
     state: LazyListState,
     padding: PaddingValues,
     scrollBehavior: CouiScrollBehavior,
@@ -465,15 +557,22 @@ private fun Modifier.couiCardSpacing(horizontalPadding: Dp): Modifier =
 private fun CouiHomeTab(
     state: CoogleState,
     bottomBarPadding: PaddingValues,
+    restartEnabled: Boolean,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
     onCompanion: () -> Unit,
+    onCompanionInfo: () -> Unit,
+    onRestart: () -> Unit,
     onOpenFeatures: () -> Unit,
 ) {
     val listState = rememberLazyListState()
+    val companionTitle = stringResource(R.string.pref_companion_title)
     CouiPageScaffold(
         title = "Coogle",
         subtitle = stringResource(R.string.app_subtitle),
+        showRestart = true,
+        restartEnabled = restartEnabled,
+        onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         val canInteract = state.canInteract
         val missingAll = state.allMissingEnabledScopes
@@ -553,12 +652,13 @@ private fun CouiHomeTab(
                             )
                         }
                         item {
-                            ArrowPreference(
-                                title = stringResource(R.string.pref_companion_title),
+                            CouiInfoArrowPreference(
+                                icon = COUIIcons.Layers,
+                                title = companionTitle,
                                 summary = companionSummary,
-                                startAction = { CouiRowIcon(COUIIcons.Layers, canInteract) },
                                 enabled = canInteract,
                                 onClick = onCompanion,
+                                onInfo = onCompanionInfo,
                             )
                         }
                     }
@@ -575,6 +675,7 @@ private fun CouiFeaturesTab(
     bottomBarPadding: PaddingValues,
     restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
+    onHeyGoogleInfo: () -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onRestart: () -> Unit,
 ) {
@@ -600,7 +701,7 @@ private fun CouiFeaturesTab(
                 }
             }
             couiGroup("group_assistant_search", R.string.group_assistant_search, horizontalPadding) {
-                assistantSearchRows(state, savingKeys, onSetting)
+                assistantSearchRows(state, savingKeys, onSetting, onHeyGoogleInfo)
             }
             couiGroup("group_lens", R.string.lens_settings_title, horizontalPadding) {
                 lensRows(state, savingKeys, onSetting)
@@ -620,6 +721,7 @@ private fun CouiSettingsTab(
     restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onCompanion: () -> Unit,
+    onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
     onIconVisibility: (Boolean) -> Unit,
@@ -631,7 +733,7 @@ private fun CouiSettingsTab(
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         CouiPageList(listState, pagePadding.withBottomBar(bottomBarPadding), scrollBehavior) {
             couiGroup("group_other_settings", R.string.group_other_settings, horizontalPadding) {
-                otherSettingsRows(state, savingKeys, restartEnabled, onSetting, onCompanion, onRestart)
+                otherSettingsRows(state, savingKeys, restartEnabled, onSetting, onCompanion, onCompanionInfo, onRestart)
             }
             couiGroup("group_appearance", R.string.group_appearance, horizontalPadding) {
                 appearanceRows(state, onUiStyle, onIconVisibility, onAbout)
@@ -680,6 +782,7 @@ private fun MaterialCoogleApp(
     onAssistant: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
+    onInfo: (DialogKind) -> Unit,
     onAbout: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
@@ -736,33 +839,18 @@ private fun MaterialCoogleApp(
             val subtitle = if (tab == MainTab.HOME) stringResource(R.string.app_subtitle) else ""
             val restartLabel = stringResource(R.string.action_restart_scopes)
             Column(Modifier.fillMaxSize().nestedScroll(bar.nestedScrollConnection)) {
-                TwoRowsTopAppBar(
-                    title = { expanded ->
-                        Text(
-                            title,
-                            style = if (expanded) MaterialTheme.typography.displaySmall else MaterialTheme.typography.titleLarge,
-                        )
-                    },
-                    subtitle = if (subtitle.isEmpty()) null else { expanded ->
-                        if (expanded) Text(subtitle, style = MaterialTheme.typography.titleMedium)
-                    },
-                    collapsedHeight = TopAppBarDefaults.LargeAppBarCollapsedHeight,
-                    expandedHeight = if (subtitle.isNotEmpty())
-                        TopAppBarDefaults.LargeFlexibleAppBarWithSubtitleExpandedHeight
-                    else TopAppBarDefaults.LargeAppBarExpandedHeight,
+                CoogleMaterialTopAppBar(
+                    title = title,
+                    subtitle = subtitle,
+                    containerColor = background,
+                    scrollBehavior = bar,
                     actions = {
-                        if (tab == MainTab.FEATURES) {
+                        if (tab == MainTab.HOME || tab == MainTab.FEATURES) {
                             IconButton(onClick = onRestart, enabled = restartEnabled) {
                                 MaterialControlIcon(ControlIcons.Restart, restartLabel, restartEnabled)
                             }
                         }
                     },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = background,
-                        scrolledContainerColor = background,
-                    ),
-                    windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                    scrollBehavior = bar,
                 )
                 val bodyModifier = Modifier.weight(1f).fillMaxWidth()
                 when (tab) {
@@ -772,6 +860,7 @@ private fun MaterialCoogleApp(
                         onGrantMissingScopes = onGrantMissingScopes,
                         onAssistant = onAssistant,
                         onCompanion = onCompanion,
+                        onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
                         onOpenFeatures = { openTab(MainTab.FEATURES) },
                     )
                     MainTab.FEATURES -> MaterialFeaturesTab(
@@ -779,6 +868,7 @@ private fun MaterialCoogleApp(
                         state = state,
                         savingKeys = savingKeys,
                         onSetting = onSetting,
+                        onHeyGoogleInfo = { onInfo(DialogKind.HEY_GOOGLE_INFO) },
                         onGrantMissingScopes = onGrantMissingScopes,
                     )
                     MainTab.SETTINGS -> MaterialSettingsTab(
@@ -788,6 +878,7 @@ private fun MaterialCoogleApp(
                         restartEnabled = restartEnabled,
                         onSetting = onSetting,
                         onCompanion = onCompanion,
+                        onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
                         onRestart = onRestart,
                         onUiStyle = onUiStyle,
                         onIconVisibility = onIconVisibility,
@@ -807,6 +898,7 @@ private fun MaterialHomeTab(
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
     onCompanion: () -> Unit,
+    onCompanionInfo: () -> Unit,
     onOpenFeatures: () -> Unit,
 ) {
     val canInteract = state.canInteract
@@ -901,6 +993,7 @@ private fun MaterialHomeTab(
                 summary = companionSummary,
                 onClick = onCompanion,
                 enabled = canInteract,
+                onInfo = onCompanionInfo,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -944,6 +1037,7 @@ private fun MaterialFeaturesTab(
     state: CoogleState,
     savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
+    onHeyGoogleInfo: () -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
 ) {
     val canGrant = state.canInteract
@@ -967,7 +1061,7 @@ private fun MaterialFeaturesTab(
             )
         }
         MaterialGroup(stringResource(R.string.group_assistant_search)) {
-            assistantSearchRows(state, savingKeys, onSetting)
+            assistantSearchRows(state, savingKeys, onSetting, onHeyGoogleInfo)
         }
         MaterialGroup(stringResource(R.string.lens_settings_title)) {
             lensRows(state, savingKeys, onSetting)
@@ -987,6 +1081,7 @@ private fun MaterialSettingsTab(
     restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onCompanion: () -> Unit,
+    onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
     onIconVisibility: (Boolean) -> Unit,
@@ -998,7 +1093,7 @@ private fun MaterialSettingsTab(
             .padding(horizontal = 16.dp),
     ) {
         MaterialGroup(stringResource(R.string.group_other_settings)) {
-            otherSettingsRows(state, savingKeys, restartEnabled, onSetting, onCompanion, onRestart)
+            otherSettingsRows(state, savingKeys, restartEnabled, onSetting, onCompanion, onCompanionInfo, onRestart)
         }
         MaterialGroup(stringResource(R.string.group_appearance)) {
             appearanceRows(state, onUiStyle, onIconVisibility, onAbout)
@@ -1011,8 +1106,9 @@ private fun SettingsGroupBuilder.assistantSearchRows(
     state: CoogleState,
     savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
+    onHeyGoogleInfo: () -> Unit,
 ) {
-    val available = state.canChangeFeature(FeaturePolicy.NAVIGATION, true)
+    val available = state.canToggleFeature
     val hey = state.features[FeaturePolicy.HEY_GOOGLE]
     item(FeaturePolicy.HEY_GOOGLE) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Mic else ControlIcons.Mic
@@ -1020,7 +1116,8 @@ private fun SettingsGroupBuilder.assistantSearchRows(
             "Hey Google", featureSummary(state, FeaturePolicy.HEY_GOOGLE, stringResource(state.heySummaryRes)),
             checked = hey, enabled = state.canChangeFeature(FeaturePolicy.HEY_GOOGLE, hey != true),
             onChange = { onSetting(FeaturePolicy.HEY_GOOGLE, it) },
-            saving = FeaturePolicy.HEY_GOOGLE in savingKeys)
+            saving = FeaturePolicy.HEY_GOOGLE in savingKeys,
+            onInfo = onHeyGoogleInfo)
     }
     item(FeaturePolicy.NAVIGATION) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_navigation_coui) else ControlIcons.TouchApp
@@ -1067,7 +1164,7 @@ private fun SettingsGroupBuilder.otherFeatureRows(
     savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
 ) {
-    val available = state.canChangeFeature(FeaturePolicy.NAVIGATION, true)
+    val available = state.canToggleFeature
     val auto = state.features[FeaturePolicy.ANDROID_AUTO]
     item(FeaturePolicy.WALLET) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_wallet_coui) else ControlIcons.AccountBalanceWallet
@@ -1103,9 +1200,10 @@ private fun SettingsGroupBuilder.otherSettingsRows(
     restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onCompanion: () -> Unit,
+    onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
 ) {
-    val available = state.canChangeFeature(FeaturePolicy.NAVIGATION, true)
+    val available = state.canToggleFeature
     val companionEnabled = state.canInteract
     item(FeaturePolicy.GMS) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Unlock else ControlIcons.LockOpen
@@ -1129,7 +1227,8 @@ private fun SettingsGroupBuilder.otherSettingsRows(
             stringResource(R.string.pref_companion_title),
             companionSummaryText(state),
             enabled = companionEnabled,
-            onClick = onCompanion)
+            onClick = onCompanion,
+            onInfo = onCompanionInfo)
     }
     item("restart_scopes") { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Refresh else ControlIcons.Restart
@@ -1227,12 +1326,46 @@ private fun formatScopeList(packages: List<String>): String {
 }
 
 @Composable
-private fun MaterialControlIcon(vector: ImageVector, description: String? = null, enabled: Boolean = true) {
+internal fun CoogleMaterialTopAppBar(
+    title: String,
+    subtitle: String = "",
+    containerColor: Color,
+    scrollBehavior: TopAppBarScrollBehavior,
+    navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    TwoRowsTopAppBar(
+        title = { expanded ->
+            Text(
+                title,
+                style = if (expanded) MaterialTheme.typography.displaySmall else MaterialTheme.typography.titleLarge,
+            )
+        },
+        subtitle = if (subtitle.isEmpty()) null else { expanded ->
+            if (expanded) Text(subtitle, style = MaterialTheme.typography.titleMedium)
+        },
+        navigationIcon = navigationIcon,
+        actions = actions,
+        collapsedHeight = TopAppBarDefaults.LargeAppBarCollapsedHeight,
+        expandedHeight = if (subtitle.isNotEmpty())
+            TopAppBarDefaults.LargeFlexibleAppBarWithSubtitleExpandedHeight
+        else TopAppBarDefaults.LargeAppBarExpandedHeight,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = containerColor,
+            scrolledContainerColor = containerColor,
+        ),
+        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+        scrollBehavior = scrollBehavior,
+    )
+}
+
+@Composable
+internal fun MaterialControlIcon(vector: ImageVector, description: String? = null, enabled: Boolean = true) {
     Icon(vector, contentDescription = description, modifier = Modifier.size(24.dp),
         tint = MaterialTheme.colorScheme.secondary.copy(alpha = if (enabled) 1f else 0.38f))
 }
 
-private class SettingsGroupBuilder {
+internal class SettingsGroupBuilder {
     val rows = ArrayList<Pair<Any?, @Composable (Int, Int) -> Unit>>()
     fun item(key: Any? = null, content: @Composable (index: Int, count: Int) -> Unit) {
         rows += key to content
@@ -1240,7 +1373,7 @@ private class SettingsGroupBuilder {
 }
 
 @Composable
-private fun MaterialGroup(title: String?, build: SettingsGroupBuilder.() -> Unit) {
+internal fun MaterialGroup(title: String?, build: SettingsGroupBuilder.() -> Unit) {
     val rows = SettingsGroupBuilder().apply(build).rows
     Column(Modifier.padding(top = 20.dp)) {
         if (title != null) Text(title, Modifier.padding(start = 16.dp, bottom = 8.dp),
@@ -1254,6 +1387,118 @@ private fun MaterialGroup(title: String?, build: SettingsGroupBuilder.() -> Unit
 }
 
 @Composable
+private fun Modifier.interceptInfoTap(label: String, onClick: () -> Unit): Modifier {
+    val currentOnClick by rememberUpdatedState(onClick)
+    return this
+        .semantics(mergeDescendants = true) {
+            contentDescription = label
+            role = Role.Button
+            this.onClick { currentOnClick(); true }
+        }
+        .pointerInput(Unit) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                down.consume()
+                val pointerId = down.id
+                val startPos = down.position
+                var tapped = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        tapped = true
+                        break
+                    }
+                    if ((change.position - startPos).getDistance() > slop) {
+                        break
+                    }
+                    change.consume()
+                }
+                if (tapped) currentOnClick()
+            }
+        }
+}
+
+@Composable
+private fun CouiTitleInfoIcon(topicTitle: String, onClick: () -> Unit) {
+    val label = stringResource(R.string.action_view_info, topicTitle)
+    Box(
+        modifier = Modifier
+            .width(34.dp)
+            .height(22.dp)
+            .interceptInfoTap(label, onClick),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        CouiIcon(
+            COUIIcons.Info,
+            contentDescription = null,
+            modifier = Modifier.padding(start = 5.dp).size(16.5.dp),
+            tint = COUITheme.colorScheme.labelSecondary,
+        )
+    }
+}
+
+@Composable
+private fun MaterialTitleInfoIcon(topicTitle: String, onClick: () -> Unit) {
+    val label = stringResource(R.string.action_view_info, topicTitle)
+    Box(
+        modifier = Modifier
+            .width(34.dp)
+            .height(22.dp)
+            .interceptInfoTap(label, onClick),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Icon(
+            ControlIcons.OutlinedInfo,
+            contentDescription = null,
+            modifier = Modifier.padding(start = 5.dp).size(17.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CouiInfoArrowPreference(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onInfo: () -> Unit,
+) {
+    val colors = COUITheme.colorScheme
+    BasicComponent(
+        startAction = { CouiRowIcon(icon, enabled) },
+        endActions = {
+            CouiIcon(
+                ControlIcons.CouiChevronRight,
+                contentDescription = null,
+                modifier = Modifier.offset(x = 2.dp).size(16.dp),
+                tint = if (enabled) colors.labelTertiary else colors.disabledNeutral,
+            )
+        },
+        enabled = enabled,
+        onClick = onClick,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CouiText(
+                text = title,
+                fontSize = 16.sp,
+                color = if (enabled) colors.labelPrimary else colors.disabledNeutral,
+            )
+            CouiTitleInfoIcon(title, onInfo)
+        }
+        CouiText(
+            text = summary,
+            fontSize = 13.5.sp,
+            color = if (enabled) colors.labelSecondary else colors.disabledNeutral,
+        )
+    }
+}
+
+@Composable
 private fun SettingRow(
     index: Int,
     count: Int,
@@ -1262,22 +1507,28 @@ private fun SettingRow(
     summary: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
+    onInfo: (() -> Unit)? = null,
 ) {
     if (LocalUiStyle.current == UiStyle.COUI) {
-        ArrowPreference(
-            title = title, summary = summary,
-            startAction = { CouiRowIcon(icon, enabled) },
-            enabled = enabled,
-            onClick = onClick
-        )
+        if (onInfo != null) {
+            CouiInfoArrowPreference(icon, title, summary, enabled, onClick, onInfo)
+        } else {
+            ArrowPreference(
+                title = title, summary = summary,
+                startAction = { CouiRowIcon(icon, enabled) },
+                enabled = enabled,
+                onClick = onClick
+            )
+        }
     } else {
-        MaterialSettingRow(index, count, icon, title, summary, onClick, enabled = enabled)
+        MaterialSettingRow(index, count, icon, title, summary, onClick, enabled = enabled, onInfo = onInfo)
     }
 }
 
 @Composable
-internal fun MaterialSettingRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String,
+internal fun MaterialSettingRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String?,
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    onInfo: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = { Icon(ControlIcons.KeyboardArrowRight, null) }) {
     SegmentedListItem(
         modifier = modifier.fillMaxWidth(),
@@ -1292,8 +1543,17 @@ internal fun MaterialSettingRow(index: Int, count: Int, icon: ImageVector, title
         verticalAlignment = Alignment.CenterVertically,
         leadingContent = { Icon(icon, null, Modifier.size(24.dp), tint = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
         trailingContent = trailing,
-        supportingContent = { Text(summary) },
-        content = { Text(title) }
+        supportingContent = summary?.let { text -> { Text(text) } },
+        content = {
+            if (onInfo == null) {
+                Text(title)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title)
+                    MaterialTitleInfoIcon(title, onInfo)
+                }
+            }
+        }
     )
 }
 
@@ -1304,8 +1564,9 @@ internal fun CouiRowIcon(icon: ImageVector, enabled: Boolean = true) {
 }
 
 @Composable
-private fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String,
-    checked: Boolean?, enabled: Boolean, onChange: (Boolean) -> Unit, saving: Boolean = false) {
+internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String?,
+    checked: Boolean?, enabled: Boolean, onChange: (Boolean) -> Unit, saving: Boolean = false,
+    onInfo: (() -> Unit)? = null) {
     // Brief commits keep the row stable; interaction is blocked for the entire save.
     var showSaving by remember(saving) { mutableStateOf(false) }
     LaunchedEffect(saving) {
@@ -1320,7 +1581,11 @@ private fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String, 
         false -> R.string.a11y_state_off
         null -> R.string.a11y_state_loading
     })
-    val combinedDescription = stringResource(R.string.a11y_title_summary, title, shownSummary)
+    val combinedDescription = if (shownSummary != null) {
+        stringResource(R.string.a11y_title_summary, title, shownSummary)
+    } else {
+        title
+    }
     val toggleEnabled = enabled && checked != null
     val rowEnabled = toggleEnabled && !showSaving
     val toggle = { if (checked != null && !saving) onChange(!checked) }
@@ -1332,23 +1597,60 @@ private fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String, 
     }
     val semantics = Modifier.semantics(properties = switchState)
     if (LocalUiStyle.current == UiStyle.COUI) {
-        SwitchLoadingPreference(
-            checked = checked ?: false,
-            onCheckedChange = { if (checked != null && !saving) onChange(it) },
-            modifier = Modifier.clearAndSetSemantics {
-                switchState()
-                contentDescription = combinedDescription
-                if (toggleEnabled && !saving) onClick { toggle(); true }
-            },
-            title = title,
-            summary = shownSummary,
-            startAction = { CouiRowIcon(icon, toggleEnabled) },
-            enabled = toggleEnabled,
-            isLoading = showSaving
-        )
+        if (onInfo == null) {
+            SwitchLoadingPreference(
+                checked = checked ?: false,
+                onCheckedChange = { if (checked != null && !saving) onChange(it) },
+                modifier = Modifier.clearAndSetSemantics {
+                    switchState()
+                    contentDescription = combinedDescription
+                    if (toggleEnabled && !saving) onClick { toggle(); true }
+                },
+                title = title,
+                summary = shownSummary,
+                startAction = { CouiRowIcon(icon, toggleEnabled) },
+                enabled = toggleEnabled,
+                isLoading = showSaving
+            )
+        } else {
+            val colors = COUITheme.colorScheme
+            BasicComponent(
+                modifier = Modifier.semantics {
+                    switchState()
+                    contentDescription = combinedDescription
+                    if (rowEnabled && !saving) onClick { toggle(); true }
+                },
+                startAction = { CouiRowIcon(icon, toggleEnabled) },
+                endActions = {
+                    CouiSwitch(
+                        checked = checked ?: false,
+                        onCheckedChange = { if (checked != null && !saving) onChange(it) },
+                        enabled = rowEnabled,
+                    )
+                },
+                enabled = rowEnabled,
+                onClick = toggle,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CouiText(
+                        text = title,
+                        fontSize = 16.sp,
+                        color = if (toggleEnabled) colors.labelPrimary else colors.disabledNeutral,
+                    )
+                    CouiTitleInfoIcon(title, onInfo)
+                }
+                if (shownSummary != null) {
+                    CouiText(
+                        text = shownSummary,
+                        fontSize = 13.5.sp,
+                        color = if (toggleEnabled) colors.labelSecondary else colors.disabledNeutral,
+                    )
+                }
+            }
+        }
         return
     }
-    MaterialSettingRow(index, count, icon, title, shownSummary, toggle, semantics, rowEnabled) {
+    MaterialSettingRow(index, count, icon, title, shownSummary, toggle, semantics, rowEnabled, onInfo = onInfo) {
         if (checked == null) {
             Box(Modifier.size(width = 52.dp, height = 32.dp).background(
                 MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(16.dp)))
@@ -1370,7 +1672,7 @@ private fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String, 
 
 private data class DialogTexts(
     val title: String,
-    val message: String,
+    val message: String?,
     val confirm: String,
     val confirmEnabled: Boolean,
     val dismiss: String?,
@@ -1378,17 +1680,22 @@ private data class DialogTexts(
 
 @Composable
 private fun resolveDialogTexts(state: CoogleState, saving: Boolean): DialogTexts {
-    val title = stringResource(when (state.dialog) {
-        DialogKind.COMPANION -> R.string.dialog_companion_title
-        DialogKind.RESTART -> R.string.dialog_restart_title
-        DialogKind.INSTALLED -> R.string.dialog_installed_title
-        DialogKind.HIDE_ICON -> R.string.dialog_hide_icon_title
-        DialogKind.ROOT_REQUIRED -> R.string.dialog_root_required_title
-        else -> R.string.dialog_failed_title
-    })
-    val companionStatus = companionSummaryText(state)
+    val title = when (state.dialog) {
+        DialogKind.HEY_GOOGLE_INFO -> "Hey Google"
+        else -> stringResource(when (state.dialog) {
+            DialogKind.COMPANION -> state.companionDialogTitleRes
+            DialogKind.COMPANION_INFO -> R.string.pref_companion_title
+            DialogKind.RESTART -> R.string.dialog_restart_title
+            DialogKind.INSTALLED -> R.string.dialog_installed_title
+            DialogKind.HIDE_ICON -> R.string.dialog_hide_icon_title
+            DialogKind.ROOT_REQUIRED -> R.string.dialog_root_required_title
+            else -> R.string.dialog_failed_title
+        })
+    }
     val message = when (state.dialog) {
-        DialogKind.COMPANION -> stringResource(R.string.dialog_companion_message, companionStatus)
+        DialogKind.COMPANION -> null
+        DialogKind.COMPANION_INFO -> stringResource(R.string.info_companion_message)
+        DialogKind.HEY_GOOGLE_INFO -> stringResource(R.string.info_hey_google_message)
         DialogKind.RESTART -> stringResource(R.string.dialog_restart_message)
         DialogKind.INSTALLED -> stringResource(if (state.companion == CompanionState.DISABLED)
             R.string.dialog_installed_disabled
@@ -1416,22 +1723,15 @@ private fun resolveDialogTexts(state: CoogleState, saving: Boolean): DialogTexts
 
 @Composable
 private fun CouiCoogleDialog(current: CoogleState, saving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val visible = current.dialog != DialogKind.NONE
-    var closingContent by remember { mutableStateOf<CoogleState?>(null) }
-    val state = if (visible) current else closingContent ?: return
-    if (visible) SideEffect { closingContent = current }
-    val texts = resolveDialogTexts(state, saving)
-    val backdrop = LocalPageBackdrop.current
-    OverlayDialog(
-        show = visible,
-        title = texts.title,
-        summary = texts.message,
-        onDismissRequest = { if (visible) onDismiss() },
-        onDismissFinished = { closingContent = null },
-        backgroundModifier = Modifier.dialogBackdrop(backdrop),
-        backgroundColor = if (backdrop == null) DialogDefaults.backgroundColor() else Color.Transparent,
-        materialStroke = backdrop != null,
-    ) {
+    val dialogTexts = if (current.dialog != DialogKind.NONE) resolveDialogTexts(current, saving) else null
+    CouiRetainedDialog(
+        data = dialogTexts,
+        backdrop = LocalPageBackdrop.current,
+        title = { it.title },
+        summary = { it.message },
+        onDismissRequest = onDismiss,
+    ) { texts, visible ->
+        if (texts.message == null) Spacer(Modifier.height(12.dp))
         DialogButtonBar(
             negative = texts.dismiss?.let { DialogButtonBarAction(it, onClick = { if (visible) onDismiss() }) },
             positive = DialogButtonBarAction(texts.confirm, enabled = texts.confirmEnabled, onClick = { if (visible) onConfirm() }),
@@ -1444,7 +1744,8 @@ private fun MaterialCoogleDialog(current: CoogleState, saving: Boolean, onConfir
     if (current.dialog == DialogKind.NONE) return
     val texts = resolveDialogTexts(current, saving)
     val icon = when (current.dialog) {
-        DialogKind.COMPANION, DialogKind.INSTALLED -> ControlIcons.OutlinedExtension
+        DialogKind.COMPANION, DialogKind.COMPANION_INFO, DialogKind.INSTALLED -> ControlIcons.OutlinedExtension
+        DialogKind.HEY_GOOGLE_INFO -> ControlIcons.Mic
         DialogKind.RESTART -> ControlIcons.Restart
         DialogKind.HIDE_ICON -> ControlIcons.VisibilityOff
         else -> ControlIcons.Info
@@ -1456,9 +1757,11 @@ private fun MaterialCoogleDialog(current: CoogleState, saving: Boolean, onConfir
             if (current.dialog == DialogKind.RESTART) MaterialControlIcon(icon) else Icon(icon, null)
         },
         title = { Text(texts.title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(texts.message)
+        text = texts.message?.let { message ->
+            {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(message)
+                }
             }
         },
         confirmButton = {

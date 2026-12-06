@@ -95,14 +95,18 @@
     <string name="a11y_state_loading">正在读取</string>
     <string name="a11y_title_summary">%1$s，%2$s</string>
 
-    <string name="dialog_companion_title">附属模块</string>
+    <string name="dialog_install_companion_title">安装附属模块？</string>
+    <string name="dialog_update_companion_title">更新附属模块？</string>
+    <string name="dialog_reinstall_companion_title">重新安装附属模块？</string>
     <string name="dialog_restart_title">重启作用域</string>
     <string name="dialog_installed_title">安装完成</string>
     <string name="dialog_hide_icon_title">隐藏桌面图标？</string>
     <string name="dialog_root_required_title">需要 Root 授权</string>
     <string name="dialog_failed_title">操作未完成</string>
 
-    <string name="dialog_companion_message">当前状态：%1$s\n\n附属模块安装至 KernelSU，提供 Google 与 Android Auto 系统化、系统级 Voice Match 组件与圈定即搜实时翻译支持，安装后重启设备生效。</string>
+    <string name="action_view_info">查看 %1$s 说明</string>
+    <string name="info_companion_message">提供 Google 与 Android Auto 系统化、Hey Google 唤醒组件及圈定即搜实时翻译支持。\n\n点击安装或更新，重启后生效。</string>
+    <string name="info_hey_google_message">补全系统级语音唤醒权限与声纹组件，需先安装并启用附属模块。\n\n修改开关后需重启设备生效。使用时请将默认语音助理设为 Google，并在 Google 设置中开启 Voice Match。</string>
     <string name="dialog_restart_message">重启目标作用域会关闭 LSPosed 中已勾选的应用，系统界面可能短暂重载。之后请重新打开对应应用。\n\n系统框架及 Hey Google 组件配置需要重启设备才能生效。操作会请求 Root 授权。</string>
     <string name="dialog_installed_disabled">附属模块已安装，但尚未启用。请在 KernelSU 中启用附属模块后重启设备。</string>
     <string name="dialog_installed_hey_google">附属模块已安装，请重启设备完成挂载，再在 Google 设置中开启 Voice Match。</string>
@@ -131,7 +135,7 @@
     <string name="err_restart_scopes_failed">无法重启作用域，请检查系统支持情况。</string>
     <string name="err_open_assistant_failed">无法打开系统语音助理选择页面。</string>
     <string name="err_launcher_icon_failed">无法修改桌面图标状态。</string>
-    <string name="err_open_repo_failed">请使用浏览器打开 github.com/zopulus/coogle。</string>
+    <string name="err_open_url_failed">无法打开外部链接：%1$s</string>
 
     <string name="err_root_authorization">请在 KernelSU 中授予 Root 权限后重试。</string>
     <string name="err_root_unavailable">未检测到可用的 Root 环境，请检查 KernelSU 是否正常运行。</string>
@@ -165,4 +169,42 @@
 
     <string name="action_lens_label">智能镜头</string>
     <string name="action_lens_hint">长按使用智能镜头</string>
+
+    <string name="action_back">返回</string>
+    <string name="about_page_title">关于</string>
+    <string name="about_version">版本：%1$s</string>
+    <string name="about_group_sponsor">开源与赞助</string>
+    <string name="about_sponsor_summary">免费开源，纯粹无广。如果它让你的 ColorOS 更顺手，欢迎点亮一颗 Star，或在爱发电请作者喝杯咖啡，支持后续系统适配与细节打磨。</string>
+    <string name="about_repo_button">开源仓库</string>
+    <string name="about_afdian_name">爱发电</string>
+    <string name="about_sponsor_button">赞助支持</string>
+    <string name="about_group_version_license">版本与许可</string>
+    <string name="about_check_updates">检查更新</string>
+    <string name="about_checking_updates">正在检查…</string>
+    <string name="about_auto_check_updates">启动时自动检查更新</string>
+    <string name="about_open_source_title">开源协议</string>
+    <string name="about_open_source_summary">项目开源许可与第三方组件声明</string>
+    <string name="update_dialog_title">发现新版本 %1$s</string>
+    <string name="update_dialog_fallback_notes">检测到仓库发布了新版本，建议前往下载更新。</string>
+    <string name="update_action_later">稍后</string>
+    <string name="update_action_go">前往更新</string>
+    <string name="toast_update_latest">当前已是最新版本</string>
+    <string name="toast_update_no_release">暂未检测到已发布的正式版本</string>
+    <string name="toast_update_failed">检查更新失败：%1$s</string>
+    <string name="oss_group_project">本项目许可</string>
+    <string name="oss_project_summary">Copyright © 2026 zopulus · 查看完整许可文本</string>
+    <string name="oss_project_dialog_title">GPL-3.0 开源许可协议</string>
+    <string name="oss_group_third_party">第三方开源组件与致谢</string>
+    <string name="oss_meta_format">开源协议：%1$s  ·  作者：%2$s</string>
+    <string name="oss_action_close">关闭</string>
+    <string name="oss_action_homepage">项目主页</string>
+    <string name="oss_action_open_repo">访问仓库</string>
+    <string name="oss_desc_libxposed">现代 Xposed 模块 API、运行时拦截桥接与作用域通信服务。</string>
+    <string name="oss_desc_coui">面向 Compose Multiplatform 的 ColorOS 设计系统组件库，涵盖导航栏、材质模糊与偏好设置。</string>
+    <string name="oss_desc_dexkit">基于 C++ 实现的高性能运行时 DEX 字节码检索库。</string>
+    <string name="oss_desc_jetpack">Android 官方现代声明式 UI 框架与 Material 3、Activity 基础组件库。</string>
+    <string name="oss_desc_onextbox">ColorOS 数字助理、圈定即搜与系统级热词兼容实现参考。</string>
+    <string name="oss_desc_kernelsu">Material 3 Expressive 界面布局与分段列表交互参考。</string>
+    <string name="oss_desc_luckytool">ColorOS 系统特性与模块适配经验参考。</string>
+    <string name="oss_desc_lucide">顶栏与重启弹窗使用的开源矢量线性图标（rotate-cw）。</string>
 </resources>

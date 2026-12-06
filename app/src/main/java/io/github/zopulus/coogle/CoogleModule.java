@@ -5,7 +5,7 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 public final class CoogleModule extends XposedModule {
-    private final HookInstaller hooks = new HookInstaller(this);
+    private final HookInstaller hooks = new HookInstaller();
     private volatile String processName;
 
     @Override public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
@@ -54,10 +54,8 @@ public final class CoogleModule extends XposedModule {
             GalleryPhotoHooks.install(hooks, param.getClassLoader());
         }
         if (FeatureScopes.WIRELESS_SETTINGS.equals(packageName)) {
-            if (processName == null || FeatureScopes.WIRELESS_SETTINGS.equals(processName)) {
-                WirelessSettingsHooks.install(hooks, param.getClassLoader(),
-                        param.getApplicationInfo().sourceDir, param.getApplicationInfo().dataDir);
-            }
+            WirelessSettingsHooks.install(hooks, param.getClassLoader(),
+                    param.getApplicationInfo().sourceDir, param.getApplicationInfo().dataDir);
             return;
         }
         if ("com.android.settings".equals(packageName)) SettingsHooks.installGoogleSettingsEntry(hooks, param.getClassLoader());
@@ -73,12 +71,28 @@ public final class CoogleModule extends XposedModule {
                             param.getApplicationInfo().dataDir);
                 }
             }
-            if ("com.android.settings".equals(packageName) && FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) SettingsHooks.installSettingsHiddenSupport(hooks, param.getClassLoader());
+            if ("com.android.settings".equals(packageName) && FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) SettingsHooks.installSettingsNavigationSupport(hooks, param.getClassLoader());
         }
     }
 
     private static boolean isIgnoredSubprocess(String processName) {
-        return processName != null && processName.startsWith(FeatureScopes.WIRELESS_SETTINGS + ":");
+        if (processName == null) return false;
+        int colon = processName.indexOf(':');
+        if (colon < 0) return false;
+        String pkg = processName.substring(0, colon);
+        return switch (pkg) {
+            case "com.google.android.googlequicksearchbox" -> !processName.equals(pkg + ":interactor")
+                    && !processName.equals(pkg + ":googleapp")
+                    && !processName.equals(pkg + ":search");
+            case FeatureScopes.WIRELESS_SETTINGS,
+                 "com.oplus.camera",
+                 GoogleAppFeatureHooks.GALLERY,
+                 "com.oplus.gesture",
+                 "com.oplus.wallpapers",
+                 "com.android.launcher",
+                 "com.google.android.apps.walletnfcrel" -> true;
+            default -> false;
+        };
     }
 
     private static boolean isLensProcess(String processName) {

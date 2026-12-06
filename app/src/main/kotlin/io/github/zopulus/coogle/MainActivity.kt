@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -30,8 +30,10 @@ class MainActivity : ComponentActivity() {
         // Preserve request order when an Activity is destroyed/recreated with work pending.
         private val worker = Executors.newSingleThreadExecutor()
         private val settingsWorker = Executors.newSingleThreadExecutor()
+        private val updateWorker = Executors.newSingleThreadExecutor()
         // Main-thread state survives Activity recreation together with the queued saves.
         private var savingKeys by mutableStateOf(emptySet<String>())
+        private var autoCheckedUpdateThisProcess = false
     }
     private var preferences: SharedPreferences? = null
     private var companionCheckedThisResume = false
@@ -43,7 +45,11 @@ class MainActivity : ComponentActivity() {
             main.post(preferenceRefresh)
         }
     }
+    private val autoUpdateCheck = Runnable {
+        if (!isDestroyed && state.autoCheckUpdate) checkForUpdate(manual = false)
+    }
     private var frameworkResolved = false
+    private var activeToast: Toast? = null
     private val connectionTimeout = Runnable {
         if (!frameworkResolved && !isDestroyed) {
             frameworkResolved = true
@@ -62,13 +68,20 @@ class MainActivity : ComponentActivity() {
             CoogleState.featureKeys.associateWith { FeatureConfig.requested(uiCache, it) } else emptyMap()
         val companion = runCatching { CompanionState.valueOf(uiCache.getString("companion", "UNKNOWN")!!) }
             .getOrDefault(CompanionState.UNKNOWN)
-        state = state.copy(features = cached, companion = companion)
+        val autoCheck = uiCache.getBoolean("auto_check_update", true)
+        state = state.copy(features = cached, companion = companion, autoCheckUpdate = autoCheck)
         SettingsConnection.connect(this)
         main.postDelayed(connectionTimeout, 700)
+        if (autoCheck && !autoCheckedUpdateThisProcess) {
+            autoCheckedUpdateThisProcess = true
+            main.postDelayed(autoUpdateCheck, 1_600)
+        }
         setContent {
             CoogleScreen(state, savingKeys, uiStyle, ::changeSetting, ::grantMissingScopes,
                 ::openAssistant, ::changeIconVisibility,
-                { showDialog(DialogKind.COMPANION); if (state.connected == true) checkCompanion() }, ::openRepository,
+                { showDialog(DialogKind.COMPANION); if (state.connected == true) checkCompanion() },
+                ::showDialog,
+                { checkForUpdate(manual = true) }, ::changeAutoCheckUpdate, ::dismissUpdateDialog, ::openUrl,
                 ::confirmDialog, ::dismissDialog,
                 { showDialog(DialogKind.RESTART) }, ::changeUiStyle)
         }
@@ -91,6 +104,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         main.removeCallbacks(connectionTimeout)
         main.removeCallbacks(preferenceRefresh)
+        main.removeCallbacks(autoUpdateCheck)
         preferences?.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         SettingsConnection.detach(this)
         super.onDestroy()
@@ -113,7 +127,6 @@ class MainActivity : ComponentActivity() {
     private fun syncPreferences() {
         val settings = preferences ?: return
         runCatching {
-            if (settings.contains("screenshot_lens")) settings.edit { remove("screenshot_lens") }
             CoogleState.featureKeys.associateWith { FeatureConfig.requested(settings, it) }
         }
             .onSuccess { values ->
@@ -123,7 +136,6 @@ class MainActivity : ComponentActivity() {
                     grantedScopes = SettingsConnection.grantedScopes(),
                 )
                 uiCache.edit {
-                    if (uiCache.contains("screenshot_lens")) remove("screenshot_lens")
                     putBoolean("features_saved", true)
                     values.forEach { (key, value) -> putBoolean(key, value) }
                 }
@@ -319,9 +331,41 @@ class MainActivity : ComponentActivity() {
         is UserException -> getString(failure.messageRes)
         else -> getString(fallbackRes)
     }
-    private fun openRepository() {
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/zopulus/coogle"))) }
-            .onFailure { error(getString(R.string.err_open_repo_failed)) }
+    private fun changeAutoCheckUpdate(enabled: Boolean) {
+        uiCache.edit { putBoolean("auto_check_update", enabled) }
+        state = state.copy(autoCheckUpdate = enabled)
+    }
+
+    private fun dismissUpdateDialog() {
+        state = state.copy(availableUpdate = null)
+    }
+
+    private fun checkForUpdate(manual: Boolean) {
+        if (state.checkingUpdate) return
+        if (manual) state = state.copy(checkingUpdate = true)
+        updateWorker.execute {
+            val result = AppUpdateChecker.checkLatestRelease()
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                state = state.copy(checkingUpdate = false)
+                when (result) {
+                    is UpdateCheckResult.UpdateAvailable -> state = state.copy(availableUpdate = result.info)
+                    UpdateCheckResult.UpToDate -> if (manual) showShortToast(getString(R.string.toast_update_latest))
+                    UpdateCheckResult.NoReleaseYet -> if (manual) showShortToast(getString(R.string.toast_update_no_release))
+                    is UpdateCheckResult.Failed -> if (manual) showShortToast(getString(R.string.toast_update_failed, result.message))
+                }
+            }
+        }
+    }
+
+    private fun showShortToast(message: String) {
+        activeToast?.cancel()
+        activeToast = Toast.makeText(this, message, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    private fun openUrl(url: String) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+            .onFailure { error(getString(R.string.err_open_url_failed, url.removePrefix("https://"))) }
     }
 
     private inline fun SharedPreferences.edit(block: SharedPreferences.Editor.() -> Unit) {

@@ -25,9 +25,21 @@ final class SettingsHooks {
         else hooks.error("Google Settings entry hook unavailable", new NoSuchMethodException());
     }
 
-    static void installSettingsHiddenSupport(HookInstaller hooks, ClassLoader loader) {
+    static void installSettingsNavigationSupport(HookInstaller hooks, ClassLoader loader) {
+        Class<?> feature;
         try {
-            Class<?> feature = target(loader, "com.oplus.settings.utils.CustomizeFeatureUtils");
+            feature = target(loader, "com.oplus.settings.utils.CustomizeFeatureUtils");
+        } catch (ClassNotFoundException error) {
+            hooks.error("Settings CustomizeFeatureUtils unavailable", error);
+            return;
+        }
+        try {
+            Method circle = booleanMethod(feature, "isSupportCircleToSearch");
+            hooks.install(circle, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            hooks.error("Settings Circle to Search category unavailable", error);
+        }
+        try {
             Method hidden = booleanMethod(feature, "isSupportCircleToSearchNavbarHidden");
             Class<?> fragment = target(loader, "com.oplus.settings.feature.navbar.NavigationBarSettingsFragment");
             hooks.install(hidden, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
@@ -35,7 +47,7 @@ final class SettingsHooks {
                 String name = method.getName();
                 if (name.startsWith("needShow") || name.startsWith("lambda$")) hooks.deoptimize(method);
             }
-            hooks.info("SETTINGS hidden circle supported; mutual-exclusion reset path disabled");
+            hooks.info("SETTINGS Circle to Search and hidden circle supported");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             hooks.error("Settings hidden support unavailable", error);
         }

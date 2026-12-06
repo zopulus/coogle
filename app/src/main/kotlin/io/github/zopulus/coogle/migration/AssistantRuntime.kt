@@ -77,16 +77,19 @@ internal object AssistantRuntime {
         }
         return null
     }
+    private class ActivityThreadApi {
+        private val cls = Class.forName("android.app.ActivityThread")
+        val currentActivityThread = cls.getMethod("currentActivityThread")
+        val getSystemContext = cls.getMethod("getSystemContext")
+    }
+    private val activityThreadApi by lazy { runCatching { ActivityThreadApi() }.getOrNull() }
+
     fun findSystemContext(): Context? {
         systemContext?.let { return it }
+        val api = activityThreadApi ?: return null
         return runCatching {
-            val activityThreadClass = Class.forName("android.app.ActivityThread")
-            val thread = activityThreadClass
-                .getMethod("currentActivityThread")
-                .invoke(null) ?: return@runCatching null
-            activityThreadClass
-                .getMethod("getSystemContext")
-                .invoke(thread) as? Context
+            val thread = api.currentActivityThread.invoke(null) ?: return@runCatching null
+            api.getSystemContext.invoke(thread) as? Context
         }.onSuccess { context ->
             if (context != null) systemContext = context
         }.getOrNull()
@@ -135,26 +138,45 @@ internal object AssistantRuntime {
             UserHandle::class.java.getMethod("getIdentifier")
         }.getOrNull()
     }
+    private val userIdExtractors = ConcurrentHashMap<Class<*>, (Any) -> Int?>()
     fun extractUserId(value: Any?): Int? {
         if (value == null) return null
         if (value is UserHandle) {
             return runCatching { userHandleGetIdentifier?.invoke(value) as? Int }.getOrNull()
         }
-        for (methodName in arrayOf("getUserIdentifier", "getIdentifier")) {
-            val result = runCatching {
-                value.javaClass.getMethod(methodName).invoke(value) as? Int
-            }.getOrNull()
-            if (result != null) return result
+        val extractor = userIdExtractors.computeIfAbsent(value.javaClass) { cls ->
+            for (methodName in arrayOf("getUserIdentifier", "getIdentifier")) {
+                val direct = cls.methods.firstOrNull {
+                    it.name == methodName && it.parameterCount == 0 &&
+                        (it.returnType == Int::class.javaPrimitiveType || it.returnType == Int::class.javaObjectType)
+                }
+                if (direct != null) {
+                    return@computeIfAbsent { target -> runCatching { direct.invoke(target) as? Int }.getOrNull() }
+                }
+            }
+            val handleGetter = cls.methods.firstOrNull {
+                it.name == "getUserHandle" && it.parameterCount == 0 && UserHandle::class.java.isAssignableFrom(it.returnType)
+            }
+            if (handleGetter != null) {
+                return@computeIfAbsent { target ->
+                    runCatching {
+                        val handle = handleGetter.invoke(target) as? UserHandle ?: return@runCatching null
+                        userHandleGetIdentifier?.invoke(handle) as? Int
+                    }.getOrNull()
+                }
+            }
+            return@computeIfAbsent { null }
         }
-        return runCatching {
-            val userHandle = value.javaClass.getMethod("getUserHandle").invoke(value) as? UserHandle
-                ?: return@runCatching null
-            userHandleGetIdentifier?.invoke(userHandle) as? Int
-        }.getOrNull()
+        return extractor(value)
     }
     fun log(message: String, throwable: Throwable? = null) {
         HookLog.i(TAG, message, throwable)
     }
+    private data class ClassHookKey(val target: Class<*>, val group: String)
+    private val hookedClasses = ConcurrentHashMap.newKeySet<ClassHookKey>()
+    fun markClassHooked(cls: Class<*>, group: String): Boolean = hookedClasses.add(ClassHookKey(cls, group))
+    fun unmarkClassHooked(cls: Class<*>, group: String) { hookedClasses.remove(ClassHookKey(cls, group)) }
+
     val installedHooks = ConcurrentHashMap.newKeySet<String>()
     @Volatile
     var systemContext: Context? = null

@@ -2,29 +2,22 @@ package io.github.zopulus.coogle;
 
 import android.util.Log;
 import io.github.libxposed.api.XposedInterface;
-import io.github.libxposed.api.XposedModule;
+import io.github.zopulus.coogle.migration.compat.ModernHookBridge;
+import io.github.zopulus.coogle.migration.compat.ModernReflect;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.ArrayList;
 import java.util.List;
 
 final class HookInstaller {
-    @FunctionalInterface
-    interface InstallAction {
-        void run() throws Throwable;
+    private static final String TAG = "AssistantBridge";
+
+    boolean deoptimize(Executable method) {
+        return ModernHookBridge.requireModule().deoptimize(method);
     }
 
-    private static final String TAG = "AssistantBridge";
-    private final XposedModule module;
-    private final ThreadLocal<List<XposedInterface.HookHandle>> rollback = new ThreadLocal<>();
-
-    HookInstaller(XposedModule module) { this.module = module; }
-
-    boolean deoptimize(Executable method) { return module.deoptimize(method); }
-
     static Class<?> target(ClassLoader loader, String name) throws ClassNotFoundException {
-        return Class.forName(name, false, loader);
+        return ModernReflect.findClass(name, loader);
     }
 
     static Method booleanMethod(Class<?> type, String name) throws NoSuchMethodException {
@@ -36,29 +29,11 @@ final class HookInstaller {
     }
 
     void install(Executable method, XposedInterface.Hooker hooker) {
-        method.setAccessible(true);
-        XposedInterface.HookHandle handle = module.hook(method)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(hooker);
-        List<XposedInterface.HookHandle> active = rollback.get();
-        if (active != null) active.add(handle);
+        ModernHookBridge.hookInterceptor(method, hooker);
     }
 
-    void runAtomic(String errorMessage, InstallAction action) {
-        List<XposedInterface.HookHandle> parent = rollback.get();
-        List<XposedInterface.HookHandle> installed = new ArrayList<>();
-        rollback.set(installed);
-        try {
-            action.run();
-            if (parent != null) parent.addAll(installed);
-        } catch (Throwable failure) {
-            for (int i = installed.size() - 1; i >= 0; i--) {
-                try { installed.get(i).unhook(); } catch (Throwable ignored) { }
-            }
-            error(errorMessage, failure);
-        } finally {
-            if (parent == null) rollback.remove(); else rollback.set(parent);
-        }
+    void runAtomic(String errorMessage, ModernHookBridge.ThrowingRunnable action) {
+        ModernHookBridge.runAtomic(TAG, errorMessage, action);
     }
 
     int deoptimizeCallers(Class<?> type, String... names) {
@@ -72,10 +47,10 @@ final class HookInstaller {
     }
 
     void info(String message) {
-        module.log(Log.INFO, TAG, message);
+        ModernHookBridge.requireModule().log(Log.INFO, TAG, message);
     }
 
     void error(String message, Throwable error) {
-        module.log(Log.ERROR, TAG, message, error);
+        ModernHookBridge.requireModule().log(Log.ERROR, TAG, message, error);
     }
 }

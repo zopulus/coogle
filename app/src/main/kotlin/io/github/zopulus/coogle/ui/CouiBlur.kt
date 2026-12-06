@@ -1,9 +1,14 @@
 package io.github.zopulus.coogle.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
@@ -20,6 +25,8 @@ import io.github.suqi8.coui.kmp.effect.MaterialBackdropSpec
 import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode
 import io.github.suqi8.coui.kmp.effect.MaterialBlurProvider
 import io.github.suqi8.coui.kmp.effect.MaterialBlurSpec
+import io.github.suqi8.coui.kmp.layout.DialogDefaults
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 internal val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
@@ -60,6 +67,40 @@ internal fun Modifier.dialogBackdrop(backdrop: Backdrop?): Modifier =
         backdrop = backdrop,
         style = MaterialBlurDefaults.dialog(COUITheme.colorScheme.isDark),
     )
+
+@Composable
+internal fun <T : Any> CouiRetainedDialog(
+    data: T?,
+    backdrop: Backdrop?,
+    title: @Composable (T) -> String,
+    summary: (@Composable (T) -> String?)? = null,
+    onClosingChange: ((Boolean) -> Unit)? = null,
+    onDismissRequest: () -> Unit,
+    content: @Composable (T, Boolean) -> Unit,
+) {
+    val visible = data != null
+    var closingData by remember { mutableStateOf<T?>(null) }
+    val active = data ?: closingData ?: return
+    if (data != null) SideEffect {
+        closingData = data
+        onClosingChange?.invoke(true)
+    }
+    OverlayDialog(
+        show = visible,
+        title = title(active),
+        summary = summary?.invoke(active),
+        onDismissRequest = { if (visible) onDismissRequest() },
+        onDismissFinished = {
+            closingData = null
+            onClosingChange?.invoke(false)
+        },
+        backgroundModifier = Modifier.dialogBackdrop(backdrop),
+        backgroundColor = if (backdrop == null) DialogDefaults.backgroundColor() else Color.Transparent,
+        materialStroke = backdrop != null,
+    ) {
+        content(active, visible)
+    }
+}
 
 private fun MaterialBackdropSpec.toViewBlurStyle(): ViewBlurStyle = ViewBlurStyle(
     blurRadiusPx = blurRadiusPx,

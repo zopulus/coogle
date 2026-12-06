@@ -1,6 +1,7 @@
 package io.github.zopulus.coogle;
 
 import android.app.Activity;
+import io.github.zopulus.coogle.migration.compat.ModernReflect;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -26,7 +27,7 @@ final class CameraLensBinding {
         ui = presenter.getMethod("getMainUIContainer");
         if (Modifier.isStatic(ui.getModifiers()) || !uiState.getDeclaringClass().isAssignableFrom(ui.getReturnType()))
             throw new NoSuchMethodException("Camera UI context incompatible");
-        listener = field(presenter, "mFeatureListener");
+        listener = ModernReflect.findField(presenter, "mFeatureListener");
         if (Modifier.isStatic(listener.getModifiers()) || !supported.getDeclaringClass().isAssignableFrom(listener.getType())
                 || !entry.getDeclaringClass().isAssignableFrom(targets.get(0).getDeclaringClass())
                 || !listener.getType().isAssignableFrom(entry.getDeclaringClass()))
@@ -35,7 +36,7 @@ final class CameraLensBinding {
         if (secure.getType() != boolean.class || Modifier.isStatic(secure.getModifiers()))
             throw new NoSuchFieldException("Camera secure UI state incompatible");
         for (Method method : targets.subList(1, TARGET_COUNT)) method.setAccessible(true);
-        listener.setAccessible(true); secure.setAccessible(true);
+        secure.setAccessible(true);
     }
     static CameraLensBinding bind(List<Method> targets) throws ReflectiveOperationException {
         if (!valid(targets)) throw new NoSuchMethodException("Native Lens targets incompatible");
@@ -78,11 +79,5 @@ final class CameraLensBinding {
         Method method = type.getMethod(name);
         if (!shape(method, result, false)) throw new NoSuchMethodException("Camera accessor incompatible: " + name);
         return method;
-    }
-    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
-        for (Class<?> parent = type; parent != null; parent = parent.getSuperclass()) {
-            try { return parent.getDeclaredField(name); } catch (NoSuchFieldException missing) { }
-        }
-        throw new NoSuchFieldException(name);
     }
 }

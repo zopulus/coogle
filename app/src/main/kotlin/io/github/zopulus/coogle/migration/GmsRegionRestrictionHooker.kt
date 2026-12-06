@@ -15,7 +15,6 @@ internal object GmsRegionRestrictionHooker {
     private const val CLASS_PACKAGE_MANAGER_SERVICE = "com.android.server.pm.PackageManagerService"
     private const val CLASS_IPACKAGE_MANAGER_IMPL =
         "com.android.server.pm.PackageManagerService\$IPackageManagerImpl"
-    private const val METHOD_HAS_SYSTEM_FEATURE = "hasSystemFeature"
     private const val METHOD_GET_SYSTEM_AVAILABLE_FEATURES = "getSystemAvailableFeatures"
     private const val METHOD_GET_AVAILABLE_FEATURES = "getAvailableFeatures"
 
@@ -30,6 +29,7 @@ internal object GmsRegionRestrictionHooker {
             FeatureConfig.enabled(FeaturePolicy.GMS)
         }.getOrDefault(false)
         if (!enabledAtStart) return
+        AssistantFeatureHooks.maskCnGmsInSystemServer = true
 
         val hookedMethods = hookSystemConfig(classLoader) + hookPackageManager(classLoader)
         if (hookedMethods == 0) {
@@ -64,25 +64,8 @@ internal object GmsRegionRestrictionHooker {
         return listOf(CLASS_PACKAGE_MANAGER_SERVICE, CLASS_IPACKAGE_MANAGER_IMPL)
             .sumOf { className ->
                 val targetClass = findClass(className, classLoader) ?: return@sumOf 0
-                hookHasSystemFeature(targetClass) + hookAvailableFeatures(targetClass)
-            }
-    }
-
-    private fun hookHasSystemFeature(targetClass: Class<*>): Int {
-        return targetClass.declaredMethods
-            .asSequence()
-            .filter { method ->
-                method.name == METHOD_HAS_SYSTEM_FEATURE &&
-                    method.parameterTypes.firstOrNull() == String::class.java &&
-                    (method.returnType == Boolean::class.javaPrimitiveType ||
-                        method.returnType == Boolean::class.javaObjectType)
-            }
-            .count { method ->
-                runCatching {
-                    ModernHookBridge.hookInterceptor(method) { chain ->
-                        if (chain.getArg(0) in blockedFeatures) false else chain.proceed()
-                    }
-                }.isSuccess
+                AssistantFeatureHooks.installSystemServerHasFeatureHooks(targetClass) +
+                    hookAvailableFeatures(targetClass)
             }
     }
 

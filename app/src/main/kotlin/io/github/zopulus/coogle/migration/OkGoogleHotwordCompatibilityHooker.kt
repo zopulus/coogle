@@ -10,6 +10,7 @@ import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_APP_PACKAGE
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
+import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +34,7 @@ internal object OkGoogleHotwordCompatibilityHooker {
     )
     private val installedClasses = ConcurrentHashMap.newKeySet<String>()
     private val googleUidCache = ConcurrentHashMap<Int, Boolean>()
+    private val packageNameExtractors = ConcurrentHashMap<Class<*>, (Any) -> String?>()
     private val loggedFirstPackageBypass = AtomicBoolean(false)
     private val loggedFirstUidBypass = AtomicBoolean(false)
     private val loggedIdentityPresentation = AtomicBoolean(false)
@@ -213,12 +215,40 @@ internal object OkGoogleHotwordCompatibilityHooker {
 
     private fun hasGooglePackageName(value: Any): Boolean {
         if (value is AttributionSource) return value.packageName == GOOGLE_APP_PACKAGE
-        val fieldPkg = runCatching { ModernReflect.findField(value.javaClass, "packageName").get(value) as? String }
-            .getOrNull()
-        if (fieldPkg != null) return fieldPkg == GOOGLE_APP_PACKAGE
-        return runCatching {
-            ModernReflect.findMethodExact(value.javaClass, "getPackageName", emptyArray()).invoke(value) == GOOGLE_APP_PACKAGE
-        }.getOrDefault(false)
+        val extractor = packageNameExtractors.computeIfAbsent(value.javaClass, ::resolvePackageNameExtractor)
+        return extractor(value) == GOOGLE_APP_PACKAGE
+    }
+
+    private fun resolvePackageNameExtractor(cls: Class<*>): (Any) -> String? {
+        var pkgField: Field? = null
+        var current: Class<*>? = cls
+        while (current != null && pkgField == null) {
+            for (field in current.declaredFields) {
+                if (field.name == "packageName" && field.type == String::class.java) {
+                    if (runCatching { field.isAccessible = true }.isSuccess) pkgField = field
+                    break
+                }
+            }
+            current = current.superclass
+        }
+        var pkgMethod: Method? = null
+        current = cls
+        while (current != null && pkgMethod == null) {
+            for (method in current.declaredMethods) {
+                if (method.name == "getPackageName" && method.parameterCount == 0 && method.returnType == String::class.java) {
+                    if (runCatching { method.isAccessible = true }.isSuccess) pkgMethod = method
+                    break
+                }
+            }
+            current = current.superclass
+        }
+        val fieldRef = pkgField
+        val methodRef = pkgMethod
+        if (fieldRef == null && methodRef == null) return { null }
+        return { target ->
+            (fieldRef?.let { runCatching { it.get(target) as? String }.getOrNull() })
+                ?: (methodRef?.let { runCatching { it.invoke(target) as? String }.getOrNull() })
+        }
     }
 
     private fun isEnabledAtProcessStart(): Boolean = runCatching {

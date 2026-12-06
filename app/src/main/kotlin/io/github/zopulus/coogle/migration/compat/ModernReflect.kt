@@ -8,12 +8,20 @@ import java.util.concurrent.ConcurrentHashMap
 /** Reflection helpers required by ONextBox hook targets, with no legacy API dependency. */
 internal object ModernReflect {
     private data class FieldKey(val targetClass: Class<*>, val fieldName: String)
+    private data class MethodKey(
+        val targetClass: Class<*>,
+        val methodName: String,
+        val parameterTypes: List<Class<*>>,
+    )
 
     private val fieldCache = ConcurrentHashMap<FieldKey, Field>()
+    private val methodCache = ConcurrentHashMap<MethodKey, Method>()
 
     fun findClassIfExists(name: String, classLoader: ClassLoader?): Class<*>? =
         runCatching { findClass(name, classLoader) }.getOrNull()
 
+    @JvmStatic
+    @Throws(ClassNotFoundException::class)
     fun findClass(name: String, classLoader: ClassLoader?): Class<*> =
         Class.forName(name, false, classLoader)
 
@@ -25,13 +33,16 @@ internal object ModernReflect {
         methodName: String,
         parameterTypes: Array<out Class<*>>,
     ): Method {
+        val lookupKey = MethodKey(targetClass, methodName, parameterTypes.asList())
+        methodCache[lookupKey]?.let { return it }
         var current: Class<*>? = targetClass
         while (current != null) {
             runCatching { current.getDeclaredMethod(methodName, *parameterTypes) }
                 .getOrNull()
                 ?.let { method ->
                     method.isAccessible = true
-                    return method
+                    val cachedKey = MethodKey(targetClass, methodName, parameterTypes.toList())
+                    return methodCache.putIfAbsent(cachedKey, method) ?: method
                 }
             current = current.superclass
         }
@@ -40,7 +51,9 @@ internal object ModernReflect {
         )
     }
 
-    internal fun findField(targetClass: Class<*>, fieldName: String): Field {
+    @JvmStatic
+    @Throws(NoSuchFieldException::class)
+    fun findField(targetClass: Class<*>, fieldName: String): Field {
         val key = FieldKey(targetClass, fieldName)
         fieldCache[key]?.let { return it }
         var current: Class<*>? = targetClass

@@ -34,7 +34,8 @@ prepare_android_auto() {
         return 0
     fi
 
-    if [ "$target_root" = "/data/adb/modules/coogle_companion" ] &&
+    if { [ "$target_root" = "/data/adb/modules/coogle_companion" ] ||
+         [ "$target_root" = "/data/adb/modules_update/coogle_companion" ]; } &&
        [ -d "$target_root/system/priv-app/AndroidAuto" ] &&
        [ -s "$target_root/system/etc/permissions/privapp-permissions-coogle-auto.xml" ]; then
         return 0

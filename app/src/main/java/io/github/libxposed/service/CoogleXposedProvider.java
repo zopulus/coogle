@@ -19,8 +19,9 @@ public final class CoogleXposedProvider extends ContentProvider {
     }
 
     @Override public Bundle call(String method, String arg, Bundle extras) {
-        // LSPosed delivers the service from its root daemon.
-        if (Binder.getCallingUid() != Process.ROOT_UID) {
+        // LSPosed delivers the service from its root daemon; Vector delivers as system euid.
+        int callingUid = Binder.getCallingUid();
+        if (callingUid != Process.ROOT_UID && callingUid != Process.SYSTEM_UID) {
             throw new SecurityException("Caller is not authorized to connect to Coogle");
         }
         if (!IXposedService.SEND_BINDER.equals(method) || extras == null) return null;

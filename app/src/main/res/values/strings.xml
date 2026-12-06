@@ -95,14 +95,18 @@
     <string name="a11y_state_loading">Loading</string>
     <string name="a11y_title_summary">%1$s, %2$s</string>
 
-    <string name="dialog_companion_title">Companion module</string>
+    <string name="dialog_install_companion_title">Install companion module?</string>
+    <string name="dialog_update_companion_title">Update companion module?</string>
+    <string name="dialog_reinstall_companion_title">Reinstall companion module?</string>
     <string name="dialog_restart_title">Restart scopes</string>
     <string name="dialog_installed_title">Installation complete</string>
     <string name="dialog_hide_icon_title">Hide launcher icon?</string>
     <string name="dialog_root_required_title">Root access required</string>
     <string name="dialog_failed_title">Operation failed</string>
 
-    <string name="dialog_companion_message">Current status: %1$s\n\nInstalled to KernelSU to provide Google app and Android Auto systemization, system-level Voice Match components, and Circle to Search live translate support. Reboot after installation to apply.</string>
+    <string name="action_view_info">About %1$s</string>
+    <string name="info_companion_message">Provides Google and Android Auto systemization, Hey Google hotword components, and Circle to Search live translate support.\n\nTap to install or update; takes effect after reboot.</string>
+    <string name="info_hey_google_message">Restores system-level hotword permissions and enrollment components. Requires the companion module.\n\nReboot your device after changing this switch, set Google as the default digital assistant, and turn on Voice Match in Google settings.</string>
     <string name="dialog_restart_message">Restarting target scopes will close the apps selected in LSPosed, and System UI may briefly reload. Reopen those apps afterward.\n\nSystem framework and Hey Google component changes require a device reboot to take effect. This action requests Root access.</string>
     <string name="dialog_installed_disabled">The companion module is installed but disabled. Enable it in KernelSU and reboot your device.</string>
     <string name="dialog_installed_hey_google">The companion module is installed. Reboot your device to finish mounting, then turn on Voice Match in Google settings.</string>
@@ -131,7 +135,7 @@
     <string name="err_restart_scopes_failed">Unable to restart scopes. Check system compatibility.</string>
     <string name="err_open_assistant_failed">Unable to open system digital assistant settings.</string>
     <string name="err_launcher_icon_failed">Unable to change launcher icon visibility.</string>
-    <string name="err_open_repo_failed">Please open github.com/zopulus/coogle in your browser.</string>
+    <string name="err_open_url_failed">Unable to open link: %1$s</string>
 
     <string name="err_root_authorization">Grant Root access in KernelSU and try again.</string>
     <string name="err_root_unavailable">No working Root environment detected. Check whether KernelSU is running properly.</string>
@@ -165,4 +169,42 @@
 
     <string name="action_lens_label">Google Lens</string>
     <string name="action_lens_hint">Press and hold to use Google Lens</string>
+
+    <string name="action_back">Back</string>
+    <string name="about_page_title">About</string>
+    <string name="about_version">Version: %1$s</string>
+    <string name="about_group_sponsor">Open source &amp; sponsor</string>
+    <string name="about_sponsor_summary">Free, open-source, and ad-free. If Coogle makes ColorOS work better for you, consider starring it on GitHub or supporting ongoing system adaptation on Afdian.</string>
+    <string name="about_repo_button">Repository</string>
+    <string name="about_afdian_name">Afdian</string>
+    <string name="about_sponsor_button">Sponsor</string>
+    <string name="about_group_version_license">Version &amp; licenses</string>
+    <string name="about_check_updates">Check for updates</string>
+    <string name="about_checking_updates">Checking…</string>
+    <string name="about_auto_check_updates">Check for updates on launch</string>
+    <string name="about_open_source_title">Open-source licenses</string>
+    <string name="about_open_source_summary">Project license and third-party notices</string>
+    <string name="update_dialog_title">New version %1$s</string>
+    <string name="update_dialog_fallback_notes">A new release is available on GitHub.</string>
+    <string name="update_action_later">Later</string>
+    <string name="update_action_go">Update</string>
+    <string name="toast_update_latest">Already up to date</string>
+    <string name="toast_update_no_release">No published release found yet</string>
+    <string name="toast_update_failed">Update check failed: %1$s</string>
+    <string name="oss_group_project">Project license</string>
+    <string name="oss_project_summary">Copyright © 2026 zopulus · Tap to view license notice</string>
+    <string name="oss_project_dialog_title">GPL-3.0 Open-Source License</string>
+    <string name="oss_group_third_party">Open-source components &amp; credits</string>
+    <string name="oss_meta_format">License: %1$s  ·  Author: %2$s</string>
+    <string name="oss_action_close">Close</string>
+    <string name="oss_action_homepage">Homepage</string>
+    <string name="oss_action_open_repo">Open repo</string>
+    <string name="oss_desc_libxposed">Modern Xposed module API, runtime interface, and scope communication service.</string>
+    <string name="oss_desc_coui">ColorOS design system components for Compose Multiplatform, providing navigation, material blur, and preferences.</string>
+    <string name="oss_desc_dexkit">High-performance C++ runtime DEX bytecode query library.</string>
+    <string name="oss_desc_jetpack">Official Android declarative UI toolkit, Material 3, and Activity libraries.</string>
+    <string name="oss_desc_onextbox">Reference implementation for ColorOS digital assistant, Circle to Search, and hotword compatibility.</string>
+    <string name="oss_desc_kernelsu">Reference for Material 3 Expressive layout and segmented list conventions.</string>
+    <string name="oss_desc_luckytool">Reference for ColorOS system feature hooks and adaptation patterns.</string>
+    <string name="oss_desc_lucide">Open-source vector stroke icon (rotate-cw) used in toolbar and restart dialogs.</string>
 </resources>

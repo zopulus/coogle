@@ -1,20 +1,28 @@
 // Derived from MiToverG422/ONextBox, commit 1ce6ad3559c9c6ba33f8d8179b1ede55198961e2. GPL-3.0. See LICENSE and NOTICE.txt.
 package io.github.zopulus.coogle.migration.compat
 
+import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 
 /** Process-local API 102 module handle and transactional hook installation helpers. */
 internal object ModernHookBridge {
+    fun interface ThrowingRunnable {
+        @Throws(Throwable::class)
+        fun run()
+    }
+
     @Volatile
     private var module: XposedModule? = null
     private val installingHandles = ThreadLocal<MutableList<XposedInterface.HookHandle>>()
 
+    @JvmStatic
     fun attach(module: XposedModule) {
         this.module = module
     }
 
+    @JvmStatic
     fun requireModule(): XposedModule = checkNotNull(module) {
         "Modern Xposed runtime is not attached"
     }
@@ -40,6 +48,16 @@ internal object ModernHookBridge {
         }
     }
 
+    @JvmStatic
+    fun runAtomic(tag: String, errorMessage: String, action: ThrowingRunnable) {
+        try {
+            atomic { action.run() }
+        } catch (failure: Throwable) {
+            requireModule().log(Log.ERROR, tag, errorMessage, failure)
+        }
+    }
+
+    @JvmStatic
     fun hookInterceptor(
         executable: Executable,
         callback: XposedInterface.Hooker,

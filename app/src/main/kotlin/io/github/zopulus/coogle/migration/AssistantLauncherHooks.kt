@@ -28,25 +28,6 @@ internal object AssistantLauncherHooks {
         if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return
         hookContextualSearchSystemFeature(LAUNCHER_PACKAGE, classLoader)
         hookLauncherAssistantAvailability(classLoader)
-
-        val featureClass = XposedHelpers.findClassIfExists(
-            "com.android.common.config.FeatureOption",
-            classLoader,
-        ) ?: return
-        val key = "launcher:native-circle-feature-option"
-        if (!installedHooks.add(key)) return
-        runCatching {
-            // NavigationHooks owns the Circle to Search gates and their caller deoptimization.
-            XposedBridge.hookAllInterceptors(featureClass, "isSupportGemini") { chain ->
-                if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true else chain.proceed()
-            }
-            log("Enabled the ColorOS 17 launcher Gemini feature gate")
-        }.onFailure {
-            installedHooks.remove(key)
-            log("Failed to enable the ColorOS 17 launcher Circle to Search route", it)
-        }
-        // Standalone CN17 build retains native e(93, Context) and its recents-animation wait.
-        // The upstream override uses firmware-specific proxy names and is unnecessary here.
     }
     /** Assistant availability reporting. */
     @Volatile private var availabilityCallback: (() -> Unit)? = null

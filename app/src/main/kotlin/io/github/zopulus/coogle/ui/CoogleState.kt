@@ -1,6 +1,7 @@
 package io.github.zopulus.coogle.ui
 
 import androidx.annotation.StringRes
+import io.github.zopulus.coogle.AppUpdateInfo
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.FeatureScopes
 import io.github.zopulus.coogle.R
@@ -14,7 +15,7 @@ enum class CompanionState(@StringRes val summaryRes: Int) {
     PENDING(R.string.companion_pending)
 }
 
-enum class DialogKind { NONE, COMPANION, INSTALLED, RESTART, HIDE_ICON, ERROR, ROOT_REQUIRED }
+enum class DialogKind { NONE, COMPANION, COMPANION_INFO, HEY_GOOGLE_INFO, INSTALLED, RESTART, HIDE_ICON, ERROR, ROOT_REQUIRED }
 
 data class CoogleState(
     val connected: Boolean? = null,
@@ -28,6 +29,9 @@ data class CoogleState(
     val companionChecking: Boolean = false,
     val companionError: String = "",
     val iconHidden: Boolean = false,
+    val autoCheckUpdate: Boolean = true,
+    val checkingUpdate: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
     val dialog: DialogKind = DialogKind.NONE,
     val dialogText: String = "",
 ) {
@@ -36,8 +40,9 @@ data class CoogleState(
         R.string.pref_navigation_summary_need_companion else R.string.pref_navigation_summary
     val companionReadyForFeatures: Boolean get() = companion == CompanionState.READY || companion == CompanionState.PENDING
     val canInteract: Boolean get() = connected == true && !busy && !restarting && !scopePending
+    val canToggleFeature: Boolean get() = connected == true && !scopePending && !restarting
     fun canChangeFeature(key: String, enabled: Boolean): Boolean =
-        connected == true && !scopePending && !restarting &&
+        canToggleFeature &&
             (!FeaturePolicy.requiresCompanion(key) || (!busy && (!enabled || companionReadyForFeatures)))
 
     @get:StringRes val heySummaryRes: Int get() = if (companion == CompanionState.UNKNOWN || companion == CompanionState.MISSING)
@@ -69,6 +74,12 @@ data class CoogleState(
 
     val totalFeatureCount: Int get() =
         featuresPageKeys.size
+
+    @get:StringRes val companionDialogTitleRes: Int get() = when (companion) {
+        CompanionState.UPDATE_REQUIRED -> R.string.dialog_update_companion_title
+        CompanionState.READY, CompanionState.PENDING, CompanionState.DISABLED -> R.string.dialog_reinstall_companion_title
+        CompanionState.UNKNOWN, CompanionState.MISSING -> R.string.dialog_install_companion_title
+    }
 
     @get:StringRes val companionConfirmRes: Int get() = when (companion) {
         CompanionState.UPDATE_REQUIRED -> R.string.dialog_confirm_update_companion

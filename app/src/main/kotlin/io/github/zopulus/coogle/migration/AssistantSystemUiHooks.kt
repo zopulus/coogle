@@ -6,6 +6,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Bundle
 import android.provider.Settings
+import io.github.libxposed.api.XposedInterface
 import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
@@ -14,7 +15,7 @@ import java.util.ArrayDeque
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookNativeAssistantFeatureRoute
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookGoogleAssistantAppFeature
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookContextualSearchSystemFeature
-import io.github.zopulus.coogle.migration.AssistantFeatureHooks.forceStaticBoolean
+import io.github.zopulus.coogle.migration.AssistantFeatureHooks.resolveStaticBooleanField
 import io.github.zopulus.coogle.migration.AssistantPowerHooks.isPowerAssistantEnabled
 import io.github.zopulus.coogle.migration.ContextualSearchHooks.triggerCircleToSearchC17
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_UI_PACKAGE
@@ -237,17 +238,18 @@ internal object AssistantSystemUiHooks {
             "com.oplusos.systemui.common.feature.FeatureOption",
             classLoader,
         )
-        if (customizeClass != null) {
-            forceStaticBoolean(customizeClass, "sIsSupportCircleToSearch", true)
+        val circleField = customizeClass?.let { resolveStaticBooleanField(it, "sIsSupportCircleToSearch") }
+        if (circleField != null) {
+            runCatching { circleField.setBoolean(null, true) }
         }
-        if (featureClass != null && customizeClass != null) {
+        if (featureClass != null && circleField != null) {
             val key = "systemui:native-circle-feature-option"
             if (installedHooks.add(key)) {
                 runCatching {
                     XposedBridge.hookAllInterceptors(featureClass, "init") { chain ->
                         chain.proceed().also {
                             if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) {
-                                forceStaticBoolean(customizeClass, "sIsSupportCircleToSearch", true)
+                                runCatching { circleField.setBoolean(null, true) }
                             }
                         }
                     }
@@ -299,20 +301,23 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:application-attach"
         if (!installedHooks.add(key)) return
         runCatching {
+            var handle: XposedInterface.HookHandle? = null
             val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
-            XposedBridge.hookInterceptor(attach) { chain ->
+            handle = XposedBridge.hookInterceptor(attach) { chain ->
                 val result = chain.proceed()
-                val context = chain.args.firstOrNull() as? Context ?: return@hookInterceptor result
+                val context = chain.getArg(0) as? Context ?: return@hookInterceptor result
                 if (systemContext == null) {
                     systemContext = context.applicationContext ?: context
                 }
                 sequenceOf(
                     context.classLoader,
                     chain.thisObject?.javaClass?.classLoader,
-                    Thread.currentThread().contextClassLoader
+                    Thread.currentThread().contextClassLoader,
                 ).filterNotNull().distinct().forEach { classLoader ->
                     hookSystemUiExperimentalRoutes(classLoader)
                 }
+                runCatching { handle?.unhook() }
+                handle = null
                 result
             }
         }.onFailure {

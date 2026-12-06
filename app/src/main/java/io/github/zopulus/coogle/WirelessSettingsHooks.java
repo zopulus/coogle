@@ -15,6 +15,7 @@ final class WirelessSettingsHooks {
     private static volatile boolean autoAvailable;
 
     static void install(HookInstaller hooks, ClassLoader loader, String apkPath, String dataDir) {
+        if (!FeatureConfig.enabled(FeaturePolicy.ANDROID_AUTO)) return;
         hooks.runAtomic("WirelessSettings Android Auto entry gate unavailable", () -> {
             try (AppDexTargets targets = new AppDexTargets(loader, apkPath, dataDir)) {
                 var found = targets.resolve(FeaturePolicy.ANDROID_AUTO);

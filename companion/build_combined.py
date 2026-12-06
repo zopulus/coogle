@@ -37,7 +37,9 @@ load_features /dev/null
 if grep -q '^controlVersion=1$' /data/adb/modules/coogle_companion/module.prop 2>/dev/null; then
     load_features /data/adb/modules/coogle_companion/features.conf
 fi
-prepare_android_auto "$MODPATH" 0 || abort "Cannot stage Android Auto components"
+if [ "$auto" = 1 ]; then
+    prepare_android_auto "$MODPATH" 0 || abort "Cannot stage Android Auto components"
+fi
 MODDIR=$MODPATH
 apply_features || abort "Cannot prepare selected components"
 save_features "$MODPATH/features.conf" || abort "Cannot save component choices"

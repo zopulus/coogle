@@ -73,6 +73,33 @@ internal object ControlIcons {
         material("AutoMirrored.Filled.KeyboardArrowRight",
             "M8.59,16.59 L13.17,12 L8.59,7.41 L10,6 l6,6 l-6,6 l-1.41,-1.41 Z", autoMirror = true)
     }
+    val ArrowBack: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
+        material("AutoMirrored.Rounded.ArrowBack",
+            "M19,11 H7.83 l4.88,-4.88 c0.39,-0.39,0.39,-1.03,0,-1.42 c-0.39,-0.39,-1.02,-0.39,-1.41,0 l-6.59,6.59 c-0.39,0.39,-0.39,1.02,0,1.41 l6.59,6.59 c0.39,0.39,1.02,0.39,1.41,0 c0.39,-0.39,0.39,-1.02,0,-1.41 L7.83,13 H19 c0.55,0,1,-0.45,1,-1 s-0.45,-1,-1,-1 Z",
+            autoMirror = true)
+    }
+    val CouiBack: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
+        ImageVector.Builder("CouiBack", 24.dp, 24.dp, 24f, 24f, autoMirror = true).apply {
+            addPath(
+                addPathNodes("M15.2,4.8 L8.0,12.0 L15.2,19.2"),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.7f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }.build()
+    }
+    val CouiChevronRight: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
+        ImageVector.Builder("CouiChevronRight", 24.dp, 24.dp, 24f, 24f, autoMirror = true).apply {
+            addPath(
+                addPathNodes("M8.8,4.8 L16.0,12.0 L8.8,19.2"),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }.build()
+    }
     val FilledCheck: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
         material("Filled.Check", "M9,16.17 L4.83,12 l-1.42,1.41 L9,19 L21,7 l-1.41,-1.41 Z")
     }
@@ -119,6 +146,10 @@ internal object ControlIcons {
     val Info: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
         material("Rounded.Info",
             "M12,2 C6.48,2,2,6.48,2,12 s4.48,10,10,10 s10,-4.48,10,-10 S17.52,2,12,2 Z M12,17 c-0.55,0,-1,-0.45,-1,-1 v-4 c0,-0.55,0.45,-1,1,-1 s1,0.45,1,1 v4 c0,0.55,-0.45,1,-1,1 Z M13,9 h-2 L11,7 h2 v2 Z")
+    }
+    val OutlinedInfo: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
+        material("Outlined.Info",
+            "M11,7 h2 v2 h-2 V7 Z M11,11 h2 v6 h-2 V11 Z M12,2 C6.48,2,2,6.48,2,12 s4.48,10,10,10 s10,-4.48,10,-10 S17.52,2,12,2 Z M12,20 c-4.41,0,-8,-3.59,-8,-8 s3.59,-8,8,-8 s8,3.59,8,8 S16.41,20,12,20 Z")
     }
     val LockOpen: ImageVector by lazy(LazyThreadSafetyMode.NONE) {
         material("Rounded.LockOpen",

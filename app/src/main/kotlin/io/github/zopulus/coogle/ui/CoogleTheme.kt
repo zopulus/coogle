@@ -4,6 +4,7 @@ package io.github.zopulus.coogle.ui
 import android.app.Activity
 import android.view.WindowInsetsController
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.core.graphics.drawable.toDrawable
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -26,6 +27,7 @@ fun CoogleTheme(style: UiStyle, content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     LaunchedEffect(dark) {
         val activity = context as? Activity ?: return@LaunchedEffect
+        activity.window.setBackgroundDrawable((if (dark) -0xededee else -0xa0908).toDrawable())
         val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         activity.window.insetsController?.setSystemBarsAppearance(if (dark) 0 else mask, mask)

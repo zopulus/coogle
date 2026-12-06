@@ -22,11 +22,8 @@ import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
 internal object AssistantSettingsHooks {
     /** Contextual-search settings visibility. */
     fun hookSettings(classLoader: ClassLoader) {
-        val nativeCircleEnabled = FeatureConfig.enabled(FeaturePolicy.NAVIGATION)
-
-        if (nativeCircleEnabled) {
+        if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) {
             hookContextualSearchSystemFeature(SETTINGS_PACKAGE, classLoader)
-            hookSettingsCircleToSearchFeature(classLoader)
         }
         hookNativeAssistantFeatureRoute(SETTINGS_PACKAGE, classLoader)
         hookSettingsBreenoSpeechFeature(classLoader)
@@ -120,23 +117,6 @@ internal object AssistantSettingsHooks {
         )
         if (assistant) {
             Settings.Global.putInt(resolver, "key_chord_power_volume_up", 2)
-        }
-    }
-    private fun hookSettingsCircleToSearchFeature(classLoader: ClassLoader) {
-        val featureClass = XposedHelpers.findClassIfExists(
-            "com.oplus.settings.utils.CustomizeFeatureUtils",
-            classLoader,
-        ) ?: return
-        val key = "settings:native-circle-feature"
-        if (!installedHooks.add(key)) return
-        runCatching {
-            XposedBridge.hookAllInterceptors(featureClass, "isSupportCircleToSearch") { chain ->
-                if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true else chain.proceed()
-            }
-            log("Enabled the ColorOS 17 Circle to Search settings category")
-        }.onFailure {
-            installedHooks.remove(key)
-            log("Failed to enable the ColorOS 17 Circle to Search settings category", it)
         }
     }
     private fun hookSettingsBreenoSpeechFeature(classLoader: ClassLoader) {

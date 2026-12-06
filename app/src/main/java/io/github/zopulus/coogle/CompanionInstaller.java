@@ -58,15 +58,16 @@ final class CompanionInstaller {
             throw new UserException(R.string.err_companion_status);
         return state;
     }
-    static void install(Context context) throws Exception {
+    static String installAndSetFeatures(Context context, boolean heyGoogle, boolean androidAuto) throws Exception {
         Path zip = context.getCacheDir().toPath().resolve("coogle-companion.zip");
         try {
             try (InputStream source = context.getAssets().open("coogle-companion.zip")) {
                 Files.copy(source, zip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
-            run("ksud=/data/adb/ksu/bin/ksud; [ -x \"$ksud\" ] || ksud=/data/adb/ksud; "
+            return state(run("ksud=/data/adb/ksu/bin/ksud; [ -x \"$ksud\" ] || ksud=/data/adb/ksud; "
                     + "\"$ksud\" module install '" + zip.toString().replace("'", "'\\''") + "' && "
-                    + "rm -f " + DIR + "/applied-boot-id /data/adb/modules_update/coogle_companion/applied-boot-id", 120);
+                    + "rm -f " + DIR + "/applied-boot-id /data/adb/modules_update/coogle_companion/applied-boot-id && { "
+                    + controlCommand(heyGoogle, androidAuto) + "; }", 120));
         } finally {
             try { Files.deleteIfExists(zip); } catch (Exception ignored) {}
         }
