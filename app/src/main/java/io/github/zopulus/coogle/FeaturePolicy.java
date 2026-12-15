@@ -15,8 +15,8 @@ public final class FeaturePolicy {
     public static boolean requiresCompanion(String key) {
         return HEY_GOOGLE.equals(key) || ANDROID_AUTO.equals(key);
     }
-    public static boolean effective(String key, boolean requested, boolean companionReady) {
-        return requested && (!requiresCompanion(key) || companionReady);
+    public static boolean requiresReboot(String key) {
+        return NAVIGATION.equals(key) || SEARCH_BAR.equals(key) || GMS.equals(key);
     }
     private FeaturePolicy() {}
 }

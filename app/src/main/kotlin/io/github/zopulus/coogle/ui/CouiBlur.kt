@@ -1,10 +1,12 @@
 package io.github.zopulus.coogle.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -78,12 +80,16 @@ internal fun <T : Any> CouiRetainedDialog(
     onDismissRequest: () -> Unit,
     content: @Composable (T, Boolean) -> Unit,
 ) {
+    val currentOnClosingChange by rememberUpdatedState(onClosingChange)
+    DisposableEffect(Unit) {
+        onDispose { currentOnClosingChange?.invoke(false) }
+    }
     val visible = data != null
     var closingData by remember { mutableStateOf<T?>(null) }
     val active = data ?: closingData ?: return
     if (data != null) SideEffect {
         closingData = data
-        onClosingChange?.invoke(true)
+        currentOnClosingChange?.invoke(true)
     }
     OverlayDialog(
         show = visible,
@@ -92,7 +98,7 @@ internal fun <T : Any> CouiRetainedDialog(
         onDismissRequest = { if (visible) onDismissRequest() },
         onDismissFinished = {
             closingData = null
-            onClosingChange?.invoke(false)
+            currentOnClosingChange?.invoke(false)
         },
         backgroundModifier = Modifier.dialogBackdrop(backdrop),
         backgroundColor = if (backdrop == null) DialogDefaults.backgroundColor() else Color.Transparent,

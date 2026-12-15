@@ -348,7 +348,7 @@ internal fun CooglePredictiveBackStack(
         val backTarget = if (originPage == SubPage.OPEN_SOURCE) SubPage.ABOUT else SubPage.NONE
         val originDepth = originPage.ordinal.toFloat()
         val targetDepth = backTarget.ordinal.toFloat()
-        val resumeAnchor = if (settleJob?.isActive == true) {
+        val resumeAnchor = if (depthAnim.isRunning || settleJob?.isActive == true) {
             (originDepth - depthAnim.value).coerceIn(0f, COLOROS_BACK_MAX_DRAG_PROGRESS)
         } else {
             0f
@@ -359,10 +359,13 @@ internal fun CooglePredictiveBackStack(
         commitReleaseProgress = -1f
 
         gestureActive = true
-        gestureVisualActive = true
+        gestureVisualActive = false
+        var progressed = false
         velocityTracker.reset()
         try {
             events.collect { event ->
+                progressed = true
+                gestureVisualActive = true
                 swipeEdge = event.swipeEdge
                 val raw = event.progress.coerceIn(0f, COLOROS_BACK_MAX_DRAG_PROGRESS)
                 velocityTracker.record(raw)
@@ -376,21 +379,29 @@ internal fun CooglePredictiveBackStack(
             }
             val releaseProgress = (originDepth - depthAnim.value).coerceIn(0f, COLOROS_BACK_MAX_DRAG_PROGRESS)
             val releaseVel = velocityTracker.consumeReleaseVelocity().coerceAtLeast(0f)
-            commitReleaseProgress = releaseProgress
+            commitReleaseProgress = if (progressed) releaseProgress else -1f
             settleTargetPage = backTarget
             lateinit var launched: Job
             launched = scope.launch {
                 try {
                     if (currentStyle == UiStyle.COUI) {
-                        depthAnim.animateTo(
-                            targetValue = targetDepth,
-                            animationSpec = ColorOSBackSettleSpring,
-                            initialVelocity = -releaseVel,
-                        )
+                        if (progressed) {
+                            depthAnim.animateTo(
+                                targetValue = targetDepth,
+                                animationSpec = ColorOSBackSettleSpring,
+                                initialVelocity = -releaseVel,
+                            )
+                        } else {
+                            depthAnim.animateTo(
+                                targetValue = targetDepth,
+                                animationSpec = tween(durationMillis = COLOROS_BACK_OPEN_DURATION_MS, easing = ColorOSBackEnterEasing),
+                            )
+                        }
                     } else {
+                        val duration = if (progressed) MATERIAL_CANCEL_DURATION_MS else MATERIAL_OPEN_DURATION_MS
                         depthAnim.animateTo(
                             targetValue = targetDepth,
-                            animationSpec = tween(durationMillis = MATERIAL_CANCEL_DURATION_MS, easing = MaterialEnterEasing),
+                            animationSpec = tween(durationMillis = duration, easing = MaterialEnterEasing),
                         )
                     }
                 } finally {

@@ -10,7 +10,7 @@ final class LensBinding {
     static boolean isPair(Method create, Method talk) {
         for (Constructor<?> constructor : create.getDeclaringClass().getDeclaredConstructors()) {
             Class<?>[] p = constructor.getParameterTypes();
-            if (p.length != 4) continue;
+            if (!isCreateConstructor(p)) continue;
             Method[] pair = select(java.util.List.of(create, talk), p[1]);
             if (pair != null && pair[0].equals(create) && pair[1].equals(talk)) return true;
         }
@@ -23,8 +23,7 @@ final class LensBinding {
             Class<?> owner = method.getDeclaringClass();
             for (Constructor<?> constructor : owner.getDeclaredConstructors()) {
                 Class<?>[] p = constructor.getParameterTypes();
-                if (p.length == 4 && p[0].getName().equals("com.google.apps.tiktok.account.AccountId")
-                        && p[1] == gate && p[2] == boolean.class && p[3] == long.class) {
+                if (isCreateConstructor(p) && p[1] == gate) {
                     if (create != null && !create.equals(method)) return null;
                     create = method;
                 }
@@ -37,11 +36,18 @@ final class LensBinding {
         return create == null || talk == null || create.equals(talk) ? null : new Method[]{create, talk};
     }
 
-    static boolean isPredicate(Method method) {
+    private static boolean isPredicate(Method method) {
         int flags = method.getModifiers();
         return method.getParameterCount() == 0 && method.getReturnType() == boolean.class
                 && !Modifier.isStatic(flags) && !Modifier.isAbstract(flags) && !Modifier.isNative(flags)
                 && !method.isSynthetic();
+    }
+
+    private static boolean isCreateConstructor(Class<?>[] p) {
+        // Google 17.84.12 dropped the trailing long. Keep both verified layouts.
+        return (p.length == 3 || (p.length == 4 && p[3] == long.class))
+                && p[0].getName().equals("com.google.apps.tiktok.account.AccountId")
+                && !p[1].isPrimitive() && p[2] == boolean.class;
     }
 
     private static boolean isTalkConstructor(Class<?>[] p) {

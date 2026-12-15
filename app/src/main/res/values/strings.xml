@@ -30,7 +30,7 @@
     <string name="companion_unknown">Not checked</string>
     <string name="companion_missing">Not installed</string>
     <string name="companion_disabled">Installed, disabled</string>
-    <string name="companion_update_required">Update available</string>
+    <string name="companion_update_required">Update required to use companion features</string>
     <string name="companion_ready">Installed &amp; active</string>
     <string name="companion_pending">Installed, reboot to apply</string>
     <string name="companion_check_failed">Check failed: %1$s</string>
@@ -207,4 +207,17 @@
     <string name="oss_desc_kernelsu">Reference for Material 3 Expressive layout and segmented list conventions.</string>
     <string name="oss_desc_luckytool">Reference for ColorOS system feature hooks and adaptation patterns.</string>
     <string name="oss_desc_lucide">Open-source vector stroke icon (rotate-cw) used in toolbar and restart dialogs.</string>
+    <string name="status_read_failed">Cannot read settings</string>
+    <string name="status_read_retry">The framework is connected. Return to Coogle to retry.</string>
+    <string name="err_wallet_recovery">Wallet settings could not be fully restored. Check the power button gesture and default payment app.</string>
+    <string name="err_companion_sync">Companion installed. Return to Coogle to retry syncing settings.</string>
+    <string name="companion_mismatch">Settings differ. Check the switches and resync the companion.</string>
+    <string name="companion_update_available">Update available</string>
+    <string name="toast_system_reboot_needed">Restart your device to apply the system changes.</string>
+    <string name="toast_reload_affected">Settings saved. Reload affected apps from the toolbar.</string>
+    <string name="dialog_restart_selected">Close these apps to reload settings, then reopen them.\n\n%1$s\n\nThis requires root access.</string>
+    <string name="detector_dsp">DSP hotword detection is initialized</string>
+    <string name="detector_software">Software hotword detection is active</string>
+    <string name="detector_inactive">No active hotword detection session</string>
+    <string name="detector_unknown">Hotword status unavailable</string>
 </resources>

@@ -28,29 +28,74 @@ select_payload() {
     mkdir -p "${target%/*}" && mv "$source" "$target" || return 1
     changed=1
 }
+# The final record distinguishes a complete package list from a truncated one.
+has_apk_set() {
+    local dir="$1" manifest="$2" line name file base=0 count=0 ended=0 seen='|'
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$manifest" ] && [ -s "$manifest" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "$ended" = 0 ] || return 1
+        case "$line" in
+            version:?*) [ "$count" = 0 ] || return 1; continue ;;
+            package:/*.apk) name=${line##*/} ;;
+            end) ended=1; continue ;;
+            *) return 1 ;;
+        esac
+        case "$name" in *'|'*|.*) return 1 ;; esac
+        case "$seen" in *"|$name|"*) return 1 ;; esac
+        seen="$seen$name|"
+        file="$dir/$name"
+        [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || return 1
+        case "$name" in split_*.apk) ;; *) base=$((base+1)) ;; esac
+        count=$((count+1))
+    done < "$manifest"
+    [ "$ended" = 1 ] && [ "$base" = 1 ] || return 1
+    set -- "$dir"/*.apk
+    [ "$#" = "$count" ]
+}
 has_auto_payload() {
-    { [ -d "$MODDIR/system/priv-app/AndroidAuto" ] || [ -d "$MODDIR/optional/system/priv-app/AndroidAuto" ]; } &&
-    { [ -s "$MODDIR/system/etc/permissions/privapp-permissions-coogle-auto.xml" ] ||
-      [ -s "$MODDIR/optional/system/etc/permissions/privapp-permissions-coogle-auto.xml" ]; }
+    [ -s "$1/system/etc/permissions/privapp-permissions-coogle-auto.xml" ] &&
+        [ -s "$1/system/etc/sysconfig/coogle-auto.xml" ] &&
+        has_apk_set "$1/system/priv-app/AndroidAuto" "$2"
+}
+# Finish any interrupted moves before checking the complete group. Missing
+# optional groups stay parked without changing the user's requested switches.
+select_group() {
+    local enabled_group="$1" item
+    shift
+    for item in "$@"; do
+        select_payload "$enabled_group" "$item" || return 1
+    done
+}
+has_enrollment() {
+    local file
+    for file in system/product/priv-app/CoogleEnrollmentXGoogle/HotwordEnrollmentXGoogleHEXAGON_WIDEBAND.apk \
+        system/product/priv-app/CoogleEnrollmentYGoogle/HotwordEnrollmentYGoogleHEXAGON_WIDEBAND.apk \
+        system/framework/com.android.hotwordenrollment.common.util.jar \
+        system/etc/sysconfig/coogle-hotword-library.xml; do
+        [ -s "$MODDIR/$file" ] && [ -f "$MODDIR/$file" ] && [ ! -L "$MODDIR/$file" ] || return 1
+    done
 }
 apply_features() {
     changed=0
     select_payload 1 system/priv-app/GoogleQuickSearchBox || return 1
-    for relative in system/product/priv-app/CoogleEnrollmentXGoogle \
+    set -- system/product/priv-app/CoogleEnrollmentXGoogle \
         system/product/priv-app/CoogleEnrollmentYGoogle \
         system/framework/com.android.hotwordenrollment.common.util.jar \
         system/etc/sysconfig/coogle-hotword-library.xml \
-        system/odm/etc/resourcemanager.xml; do
-        select_payload "$hey" "$relative" || return 1
-    done
-    if [ "$auto" = 1 ] && ! has_auto_payload; then
-        auto=0
+        system/odm/etc/resourcemanager.xml
+    select_group "$hey" "$@" || return 1
+    if [ "$hey" = 1 ] && ! has_enrollment; then
+        hey=0
+        select_group 0 "$@" || return 1
     fi
-    for relative in system/priv-app/AndroidAuto \
+    set -- system/priv-app/AndroidAuto \
         system/etc/permissions/privapp-permissions-coogle-auto.xml \
-        system/etc/sysconfig/coogle-auto.xml; do
-        select_payload "$auto" "$relative" || return 1
-    done
+        system/etc/sysconfig/coogle-auto.xml
+    select_group "$auto" "$@" || return 1
+    if [ "$auto" = 1 ] && ! has_auto_payload "$MODDIR" "$MODDIR/auto-staged-info"; then
+        auto=0
+        select_group 0 "$@" || return 1
+    fi
     select_payload 1 system/product/overlay/CoogleContextualSearch || return 1
     # Remove empty mount directories; never remove other payloads or symlinks.
     if [ "$changed" = 1 ]; then

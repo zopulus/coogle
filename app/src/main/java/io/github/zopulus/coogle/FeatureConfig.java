@@ -15,10 +15,9 @@ public final class FeatureConfig {
     private static final int BIT_ACTION_BUTTON_LENS = 1 << 8;
     private static final int BIT_GALLERY_LENS = 1 << 9;
     private static final int BIT_ANDROID_AUTO = 1 << 10;
-    private static final int DEFAULT_BITS = BIT_NAVIGATION | BIT_LENS | BIT_GALLERY_LENS;
 
     private static volatile SharedPreferences preferences;
-    private static volatile int cachedBits = DEFAULT_BITS;
+    private static volatile int cachedBits = readBits(null);
     // Keep a strong reference because SharedPreferences stores listeners weakly.
     private static final SharedPreferences.OnSharedPreferenceChangeListener LISTENER =
             (settings, key) -> refresh(settings);
@@ -30,37 +29,35 @@ public final class FeatureConfig {
             catch (Throwable ignored) {}
         }
         preferences = value;
-        refresh(value);
         if (value != null) {
             try { value.registerOnSharedPreferenceChangeListener(LISTENER); }
             catch (Throwable ignored) {}
         }
+        refresh(value);
     }
 
-    private static void refresh(SharedPreferences settings) {
-        if (settings == null) {
-            cachedBits = DEFAULT_BITS;
-            return;
-        }
-        boolean companionReady = settings.getBoolean("companion_ready", false);
+    private static synchronized void refresh(SharedPreferences settings) {
+        if (settings == preferences) cachedBits = readBits(settings);
+    }
+
+    private static int readBits(SharedPreferences settings) {
         int bits = 0;
-        if (effective(settings, FeaturePolicy.NAVIGATION, companionReady)) bits |= BIT_NAVIGATION;
-        if (effective(settings, FeaturePolicy.GMS, companionReady)) bits |= BIT_GMS;
-        if (effective(settings, FeaturePolicy.GOOGLE_ENTRY, companionReady)) bits |= BIT_GOOGLE_ENTRY;
-        if (effective(settings, FeaturePolicy.SEARCH_BAR, companionReady)) bits |= BIT_SEARCH_BAR;
-        if (effective(settings, FeaturePolicy.HEY_GOOGLE, companionReady)) bits |= BIT_HEY_GOOGLE;
-        if (effective(settings, FeaturePolicy.LENS, companionReady)) bits |= BIT_LENS;
-        if (effective(settings, FeaturePolicy.WALLET, companionReady)) bits |= BIT_WALLET;
-        if (effective(settings, FeaturePolicy.QUICK_ENTRIES, companionReady)) bits |= BIT_QUICK_ENTRIES;
-        if (effective(settings, FeaturePolicy.ACTION_BUTTON_LENS, companionReady)) bits |= BIT_ACTION_BUTTON_LENS;
-        if (effective(settings, FeaturePolicy.GALLERY_LENS, companionReady)) bits |= BIT_GALLERY_LENS;
-        if (effective(settings, FeaturePolicy.ANDROID_AUTO, companionReady)) bits |= BIT_ANDROID_AUTO;
-        cachedBits = bits;
-    }
-
-    private static boolean effective(SharedPreferences settings, String key, boolean companionReady) {
-        boolean req = requested(settings, key);
-        return FeaturePolicy.effective(key, req, req && companionReady);
+        if (requested(settings, FeaturePolicy.NAVIGATION)) bits |= BIT_NAVIGATION;
+        if (requested(settings, FeaturePolicy.GMS)) bits |= BIT_GMS;
+        if (requested(settings, FeaturePolicy.GOOGLE_ENTRY)) bits |= BIT_GOOGLE_ENTRY;
+        if (requested(settings, FeaturePolicy.SEARCH_BAR)) bits |= BIT_SEARCH_BAR;
+        if (requested(settings, FeaturePolicy.LENS)) bits |= BIT_LENS;
+        if (requested(settings, FeaturePolicy.WALLET)) bits |= BIT_WALLET;
+        if (requested(settings, FeaturePolicy.QUICK_ENTRIES)) bits |= BIT_QUICK_ENTRIES;
+        if (requested(settings, FeaturePolicy.ACTION_BUTTON_LENS)) bits |= BIT_ACTION_BUTTON_LENS;
+        if (requested(settings, FeaturePolicy.GALLERY_LENS)) bits |= BIT_GALLERY_LENS;
+        if (settings != null && settings.getBoolean("companion_ready", false)) {
+            if (requested(settings, FeaturePolicy.HEY_GOOGLE) && !settings.getBoolean("hey_blocked", false))
+                bits |= BIT_HEY_GOOGLE;
+            if (requested(settings, FeaturePolicy.ANDROID_AUTO) && !settings.getBoolean("auto_blocked", false))
+                bits |= BIT_ANDROID_AUTO;
+        }
+        return bits;
     }
 
     public static boolean enabled(String key) {
@@ -78,7 +75,7 @@ public final class FeatureConfig {
             case FeaturePolicy.ANDROID_AUTO -> BIT_ANDROID_AUTO;
             default -> 0;
         };
-        return bit != 0 && (cachedBits & bit) != 0;
+        return (cachedBits & bit) != 0;
     }
 
     public static boolean requested(SharedPreferences settings, String key) {
@@ -87,13 +84,34 @@ public final class FeatureConfig {
         return settings.getBoolean(key, FeaturePolicy.defaultValue(key));
     }
 
-    public static boolean save(SharedPreferences settings, String key, boolean enabled) {
-        SharedPreferences.Editor editor = settings.edit();
+    static void save(SharedPreferences settings, String key, boolean enabled) throws UserException {
+        SharedPreferences.Editor editor = settings.edit().putBoolean(key, enabled);
         if (FeaturePolicy.LENS.equals(key) && !settings.contains(FeaturePolicy.GALLERY_LENS)) {
-            // Preserve the legacy value for Gallery and Camera when Talk and Create changes first.
+            // Preserve the legacy Gallery/Camera value when Talk and Create changes first.
             editor.putBoolean(FeaturePolicy.GALLERY_LENS, requested(settings, FeaturePolicy.LENS));
+            commit(settings, editor, key, FeaturePolicy.GALLERY_LENS);
+        } else {
+            commit(settings, editor, key);
         }
-        return editor.putBoolean(key, enabled).commit();
+    }
+
+    // libxposed updates its local map before attempting the remote write.
+    static void commit(SharedPreferences settings, SharedPreferences.Editor editor, String... keys) throws UserException {
+        SharedPreferences.Editor restore = settings.edit();
+        for (String key : keys) {
+            if (settings.contains(key)) restore.putBoolean(key, settings.getBoolean(key, false));
+            else restore.remove(key);
+        }
+        try {
+            if (!editor.commit()) throw new UserException(R.string.err_save_uncommitted);
+        } catch (RuntimeException | UserException failure) {
+            try {
+                if (!restore.commit()) failure.addSuppressed(new UserException(R.string.err_save_uncommitted));
+            } catch (RuntimeException rollback) {
+                if (rollback != failure) failure.addSuppressed(rollback);
+            }
+            throw failure;
+        }
     }
 
     private FeatureConfig() {}

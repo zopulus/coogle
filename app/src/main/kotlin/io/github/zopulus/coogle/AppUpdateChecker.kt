@@ -22,7 +22,7 @@ internal object AppUpdateChecker {
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/zopulus/coogle/releases/latest"
     private val SEMVER_REGEX = Regex("""(\d+)(?:\.(\d+))?(?:\.(\d+))?""")
 
-    fun checkLatestRelease(currentVersion: String = BuildConfig.VERSION_NAME): UpdateCheckResult {
+    fun checkLatestRelease(): UpdateCheckResult {
         return runCatching {
             val connection = (URL(LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -39,27 +39,27 @@ internal object AppUpdateChecker {
                 val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 val json = JSONObject(body)
                 if (json.optBoolean("draft", false)) return UpdateCheckResult.NoReleaseYet
-                val tagName = json.optString("tag_name", "").trim()
+                val tagName = json.optCleanString("tag_name").trim()
                 if (tagName.isEmpty()) return UpdateCheckResult.NoReleaseYet
                 val isPrerelease = json.optBoolean("prerelease", false)
-                if (!isRemoteVersionNewer(currentVersion, tagName, isPrerelease)) {
+                if (!isRemoteVersionNewer(BuildConfig.VERSION_NAME, tagName, isPrerelease)) {
                     return UpdateCheckResult.UpToDate
                 }
-                val htmlUrl = json.optString("html_url", GITHUB_REPO_URL).ifBlank { GITHUB_REPO_URL }
+                val htmlUrl = json.optCleanString("html_url", GITHUB_REPO_URL).ifBlank { GITHUB_REPO_URL }
                 var apkUrl: String? = null
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
-                        val name = asset.optString("name", "").lowercase()
-                        val dl = asset.optString("browser_download_url", "").trim()
+                        val name = asset.optCleanString("name").lowercase()
+                        val dl = asset.optCleanString("browser_download_url").trim()
                         if (dl.isNotEmpty() && name.endsWith(".apk")) {
                             apkUrl = dl
                             if (name.startsWith("coogle-")) break
                         }
                     }
                 }
-                val notes = json.optString("body", "").trim()
+                val notes = json.optCleanString("body").trim()
                 UpdateCheckResult.UpdateAvailable(
                     AppUpdateInfo(
                         versionTag = tagName,
@@ -88,6 +88,9 @@ internal object AppUpdateChecker {
         }
         return false
     }
+
+    private fun JSONObject.optCleanString(key: String, fallback: String = ""): String =
+        if (isNull(key)) fallback else optString(key, fallback)
 
     private fun parseSemver(raw: String): IntArray? {
         val match = SEMVER_REGEX.find(raw) ?: return null

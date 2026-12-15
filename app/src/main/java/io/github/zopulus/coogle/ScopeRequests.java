@@ -1,55 +1,65 @@
 package io.github.zopulus.coogle;
 
+import android.os.Handler;
 import io.github.libxposed.service.XposedService;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 /** One pending request, made only when the user turns a feature on. */
 final class ScopeRequests {
-    private boolean pending;
+    private static final long TIMEOUT_MS = 60_000;
+    private final Handler main;
+    private Runnable timeout;
     private long generation;
-    synchronized boolean pending() { return pending; }
-    synchronized void cancel() { generation++; pending = false; }
 
-    synchronized void ensure(XposedService service, List<String> required, Consumer<Integer> done) {
-        if (pending) return;
-        try {
-            List<String> granted = service.getScope();
-            List<String> missing = new ArrayList<>();
-            for (String pkg : new LinkedHashSet<>(required)) {
-                if (!granted.contains(pkg)) missing.add(pkg);
-            }
-            if (missing.isEmpty()) { done.accept(null); return; }
-            pending = true;
-            long token = ++generation;
-            service.requestScope(missing, new XposedService.OnScopeEventListener() {
-                @Override public void onScopeRequestApproved(List<String> approved) {
-                    complete(token, service, required, null, done);
-                }
-                @Override public void onScopeRequestFailed(String message) {
-                    complete(token, service, required, R.string.err_scope_request_incomplete, done);
-                }
-            });
-        } catch (RuntimeException failure) {
-            pending = false;
-            done.accept(R.string.err_scope_request_failed);
-        }
+    ScopeRequests(Handler main) { this.main = main; }
+    private synchronized boolean active(long token) { return token == generation && timeout != null; }
+    synchronized void cancel() {
+        if (timeout != null) main.removeCallbacks(timeout);
+        timeout = null;
     }
 
-    private synchronized void complete(long token, XposedService service, List<String> required,
-                                       Integer errorRes, Consumer<Integer> done) {
-        if (token != generation || !pending) return;
-        pending = false;
-        if (errorRes == null) {
+    synchronized void ensure(XposedService service, List<String> required, Executor worker, Consumer<Integer> done) {
+        if (timeout != null) return;
+        long token = ++generation;
+        timeout = () -> complete(token, R.string.err_scope_request_incomplete, done);
+        main.postDelayed(timeout, TIMEOUT_MS);
+        worker.execute(() -> {
+            if (!active(token)) return;
             try {
-                if (!service.getScope().containsAll(required))
-                    errorRes = R.string.err_scope_not_all_approved;
+                List<String> granted = service.getScope();
+                List<String> missing = new ArrayList<>(new LinkedHashSet<>(required));
+                missing.removeAll(granted);
+                if (!active(token)) return;
+                if (missing.isEmpty()) { complete(token, null, done); return; }
+                service.requestScope(missing, new XposedService.OnScopeEventListener() {
+                    @Override public void onScopeRequestApproved(List<String> approved) {
+                        worker.execute(() -> {
+                            if (!active(token)) return;
+                            try {
+                                complete(token, service.getScope().containsAll(required)
+                                        ? null : R.string.err_scope_not_all_approved, done);
+                            } catch (RuntimeException failure) {
+                                complete(token, R.string.err_scope_verify_failed, done);
+                            }
+                        });
+                    }
+                    @Override public void onScopeRequestFailed(String message) {
+                        complete(token, R.string.err_scope_request_incomplete, done);
+                    }
+                });
             } catch (RuntimeException failure) {
-                errorRes = R.string.err_scope_verify_failed;
+                complete(token, R.string.err_scope_request_failed, done);
             }
-        }
+        });
+    }
+
+    private synchronized void complete(long token, Integer errorRes, Consumer<Integer> done) {
+        if (!active(token)) return;
+        cancel();
         done.accept(errorRes);
     }
 }

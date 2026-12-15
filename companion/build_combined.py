@@ -4,18 +4,27 @@ import stat
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-VERSION = dict(line.split('=', 1) for line in (ROOT.parent / 'version.properties').read_text(encoding='utf-8').splitlines())
+VERSION = dict(
+    line.strip().split('=', 1)
+    for line in (ROOT.parent / 'version.properties').read_text(encoding='utf-8').splitlines()
+    if '=' in line and not line.lstrip().startswith('#')
+)
 OUT = ROOT.parent / 'build' / f"Coogle-Companion-{VERSION['versionName']}.zip"
-PAYLOAD_REVISION = 5
+PAYLOAD_REVISION = int(VERSION['companionRevision'])
 EXECUTABLE_SCRIPTS = ('boot-completed.sh', 'setup.sh', 'uninstall.sh', 'prepare-audio.sh', 'status.sh', 'post-fs-data.sh', 'late-load.sh')
 
 def payload():
     files = {}
-    directory = ROOT/'module/system'
-    for path in directory.rglob('*'):
-        if path.is_file():
-            name = 'system/' + path.relative_to(directory).as_posix()
-            files[name] = path.read_bytes()
+    # Only ship required payloads; fail immediately if any is missing.
+    for name in (
+        'system/etc/permissions/coogle-live-translate.xml',
+        'system/etc/sysconfig/coogle-hotword-library.xml',
+        'system/framework/com.android.hotwordenrollment.common.util.jar',
+        'system/product/overlay/CoogleContextualSearch/CoogleContextualSearch.apk',
+        'system/product/priv-app/CoogleEnrollmentXGoogle/HotwordEnrollmentXGoogleHEXAGON_WIDEBAND.apk',
+        'system/product/priv-app/CoogleEnrollmentYGoogle/HotwordEnrollmentYGoogleHEXAGON_WIDEBAND.apk',
+    ):
+        files[name] = (ROOT/'module'/name).read_bytes()
     for name in ('patch-audio.awk', 'prepare-audio.sh', 'status.sh', 'hotword-status.awk'):
         path = ROOT/'integration'/name
         files[name] = path.read_bytes().replace(b'\r\n', b'\n')
@@ -41,8 +50,8 @@ if [ "$auto" = 1 ]; then
     prepare_android_auto "$MODPATH" 0 || abort "Cannot stage Android Auto components"
 fi
 MODDIR=$MODPATH
-apply_features || abort "Cannot prepare selected components"
 save_features "$MODPATH/features.conf" || abort "Cannot save component choices"
+apply_features || abort "Cannot prepare selected components"
 . "$MODPATH/mount-google.sh"
 prepare_google_mount "$MODPATH" || abort "Cannot prepare systemized app mount mode"
 . "$MODPATH/native-translate.sh"

@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.res.Resources
 import android.provider.Settings
 import dalvik.system.BaseDexClassLoader
-import io.github.libxposed.api.XposedInterface
 import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge
@@ -12,26 +11,25 @@ import io.github.zopulus.coogle.migration.compat.ModernReflect
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Adds the existing clock plugin models to its native editor callback. */
 internal object WallpaperQuickEntryHooks {
-    private var installed = false
+    private val loaderHookInstalled = AtomicBoolean(false)
+    private val boundManagerClasses =
+        Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>()))
     private val entryIds = listOf("assistant", "wallet", "qr_code_scanner", "home")
 
     fun install(loader: ClassLoader) {
-        if (ModernReflect.findClassIfExists("d1.c", loader) != null && bind(loader)) return
-        val loaderHandles = CopyOnWriteArrayList<XposedInterface.HookHandle>()
+        if (ModernReflect.findClassIfExists("d1.c", loader) != null) {
+            bind(loader)
+        }
+        if (!loaderHookInstalled.compareAndSet(false, true)) return
         BaseDexClassLoader::class.java.declaredConstructors.forEach { constructor ->
-            loaderHandles += ModernHookBridge.hookInterceptor(constructor) { chain ->
+            ModernHookBridge.hookInterceptor(constructor) { chain ->
                 val result = chain.proceed()
                 if (chain.args.any { it is String && it.contains("KeyguardClockBase") }) {
-                    (chain.thisObject as? ClassLoader)?.let { pluginLoader ->
-                        if (bind(pluginLoader)) {
-                            loaderHandles.forEach { handle -> runCatching { handle.unhook() } }
-                            loaderHandles.clear()
-                        }
-                    }
+                    (chain.thisObject as? ClassLoader)?.let(::bind)
                 }
                 result
             }
@@ -40,9 +38,9 @@ internal object WallpaperQuickEntryHooks {
 
     @Synchronized
     private fun bind(loader: ClassLoader): Boolean {
-        if (installed) return true
         return runCatching {
             val manager = ModernReflect.findClass("d1.c", loader)
+            if (manager in boundManagerClasses) return true
             val model = ModernReflect.findClass("d1.a", loader)
             val callbackType = ModernReflect.findClass("b.j", loader)
             val constructor = manager.getDeclaredConstructor(Context::class.java, Context::class.java, callbackType)
@@ -116,7 +114,7 @@ internal object WallpaperQuickEntryHooks {
                     chain.proceed(arrayOf(completed))
                 }
             }
-            installed = true
+            boundManagerClasses.add(manager)
             HookLog.i("NativeQuickEntries", "Restored native wallpaper clock editor entries")
             true
         }.getOrElse {

@@ -50,10 +50,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -293,11 +296,12 @@ internal fun AboutPage(
 internal fun OpenSourcePage(
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onDialogOpenChange: (Boolean) -> Unit,
 ) {
     if (LocalUiStyle.current == UiStyle.COUI) {
-        CouiOpenSourcePage(onBack = onBack, onOpenUrl = onOpenUrl)
+        CouiOpenSourcePage(onBack = onBack, onOpenUrl = onOpenUrl, onDialogOpenChange = onDialogOpenChange)
     } else {
-        MaterialOpenSourcePage(onBack = onBack, onOpenUrl = onOpenUrl)
+        MaterialOpenSourcePage(onBack = onBack, onOpenUrl = onOpenUrl, onDialogOpenChange = onDialogOpenChange)
     }
 }
 
@@ -463,16 +467,21 @@ private fun CouiAboutPage(
 private fun CouiOpenSourcePage(
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onDialogOpenChange: (Boolean) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val colors = COUITheme.colorScheme
     var dialog by remember { mutableStateOf<LicenseDialog?>(null) }
     var dialogClosing by remember { mutableStateOf(false) }
+    val currentOnDialogOpenChange by rememberUpdatedState(onDialogOpenChange)
+    val overlayActive = dialog != null || dialogClosing
+    LaunchedEffect(overlayActive) { currentOnDialogOpenChange(overlayActive) }
+    DisposableEffect(Unit) { onDispose { currentOnDialogOpenChange(false) } }
 
     CouiPageScaffold(
         title = stringResource(R.string.about_open_source_title),
         onBack = onBack,
-        overlayActive = dialog != null || dialogClosing,
+        overlayActive = overlayActive,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         CouiPageList(listState, pagePadding, scrollBehavior) {
             item(key = "oss_project") {
@@ -772,9 +781,13 @@ private fun MaterialAboutPage(
 private fun MaterialOpenSourcePage(
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
+    onDialogOpenChange: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var dialog by remember { mutableStateOf<LicenseDialog?>(null) }
+    val currentOnDialogOpenChange by rememberUpdatedState(onDialogOpenChange)
+    LaunchedEffect(dialog != null) { currentOnDialogOpenChange(dialog != null) }
+    DisposableEffect(Unit) { onDispose { currentOnDialogOpenChange(false) } }
 
     MaterialSubPageScaffold(title = stringResource(R.string.about_open_source_title), onBack = onBack) {
         MaterialGroup(stringResource(R.string.oss_group_project)) {

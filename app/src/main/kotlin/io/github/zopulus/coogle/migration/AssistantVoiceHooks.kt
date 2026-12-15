@@ -11,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ForkJoinPool
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import io.github.zopulus.coogle.migration.AssistantRuntime.SECURE_ASSISTANT
@@ -190,7 +191,7 @@ internal object AssistantVoiceHooks {
     }
     private val roleReflection by lazy { RoleReflection() }
 
-    private fun reconcileAssistantRoleState(context: Context, userId: Int): Boolean {
+    private fun reconcileAssistantRoleState(context: Context, userId: Int, generation: Any? = null): Boolean {
         val token = Binder.clearCallingIdentity()
         return runCatching {
             val ref = roleReflection
@@ -217,6 +218,12 @@ internal object AssistantVoiceHooks {
                 resolver,
                 SECURE_VOICE_INTERACTION_SERVICE,
             ).orEmpty()
+            if (oldAssistant == target.assistant && oldVoiceService == target.voiceInteractionService)
+                return@runCatching true
+            // A delayed lookup may finish after a different assistant has been selected.
+            if (generation != null && (roleReconciliationTokens[userId] !== generation ||
+                    ref.getRoleHoldersAsUser.invoke(roleManager, ASSISTANT_ROLE, user) != holders))
+                return@runCatching false
             val assistantWritten = oldAssistant == target.assistant || Settings.Secure.putString(
                 resolver,
                 SECURE_ASSISTANT,
@@ -228,11 +235,8 @@ internal object AssistantVoiceHooks {
                     SECURE_VOICE_INTERACTION_SERVICE,
                     target.voiceInteractionService,
                 )
-            if (oldAssistant != target.assistant || oldVoiceService != target.voiceInteractionService) {
-                log(
-                    "Reconciled Assistant Role for user $userId: assistant=${target.assistant}, " +
-                        "voiceInteractionService=${target.voiceInteractionService}",
-                )
+            if (assistantWritten && voiceWritten) {
+                log("Reconciled Assistant Role for user $userId")
             }
             assistantWritten && voiceWritten
         }.onFailure {
@@ -242,16 +246,21 @@ internal object AssistantVoiceHooks {
         }.getOrDefault(false)
     }
     private fun scheduleAssistantRoleReconciliation(context: Context, userId: Int) {
-        val token = roleReconciliationTokens.getOrPut(userId) { Any() }
-        synchronized(token) {
-            roleHandler.removeCallbacksAndMessages(token)
-            listOf(1_000L, 5_000L, 15_000L, 30_000L).forEach { delayMs ->
-                roleHandler.postDelayed(
-                    { reconcileAssistantRoleState(context, userId) },
-                    token,
-                    delayMs,
-                )
-            }
+        val token = Any()
+        roleReconciliationTokens.put(userId, token)?.let { roleHandler.removeCallbacksAndMessages(it) }
+        // Keep the final check for late OEM writes, even after an early success.
+        // After the first successful recheck, omit only the intermediate retries.
+        val settled = java.util.concurrent.atomic.AtomicBoolean()
+        for (delayMs in longArrayOf(1_000, 5_000, 15_000, 30_000)) {
+            val last = delayMs == 30_000L
+            roleHandler.postDelayed({
+                if (roleReconciliationTokens[userId] !== token || (!last && settled.get())) return@postDelayed
+                ForkJoinPool.commonPool().execute {
+                    if (roleReconciliationTokens[userId] !== token) return@execute
+                    if (reconcileAssistantRoleState(context, userId, token)) settled.set(true)
+                    if (last) roleReconciliationTokens.remove(userId, token)
+                }
+            }, token, delayMs)
         }
     }
     private fun resolveRoleAssistantState(

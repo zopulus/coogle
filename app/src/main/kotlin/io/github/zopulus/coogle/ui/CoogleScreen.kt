@@ -44,7 +44,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -58,7 +57,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.TwoRowsTopAppBar
@@ -67,7 +65,6 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -139,10 +136,6 @@ import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.icon.extended.Search
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Unlock
-import io.github.suqi8.coui.kmp.layout.DialogButtonBar
-import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.layout.DialogDefaults
-import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.PreferenceCategoryMarginStartType
@@ -226,6 +219,7 @@ fun CoogleScreen(
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     var subPage by rememberSaveable { mutableStateOf(SubPage.NONE) }
+    var subPageDialogOpen by remember { mutableStateOf(false) }
     val popSubPage = {
         subPage = when (subPage) {
             SubPage.OPEN_SOURCE -> SubPage.ABOUT
@@ -233,12 +227,21 @@ fun CoogleScreen(
         }
     }
     val restartEnabled = state.canInteract && savingKeys.isEmpty()
-    val backEnabled = state.dialog == DialogKind.NONE &&
-        state.availableUpdate == null && !state.busy && !state.restarting
     CoogleTheme(style) {
-        val updateBackdrop = if (style == UiStyle.COUI) rememberPageBackdrop() else null
+        val overlayBackdrop = if (style == UiStyle.COUI) rememberPageBackdrop() else null
         var updateClosing by remember { mutableStateOf(false) }
-        val captureUpdateBackdrop = updateBackdrop != null && (state.availableUpdate != null || updateClosing)
+        var dialogClosing by remember { mutableStateOf(false) }
+        var loadingClosing by remember { mutableStateOf(false) }
+        val showUpdate = state.dialog == DialogKind.NONE && !subPageDialogOpen &&
+            !state.busy && !state.restarting && !state.scopePending && !dialogClosing && !loadingClosing
+        val update = state.availableUpdate.takeIf { showUpdate }
+        val backEnabled = state.dialog == DialogKind.NONE && !subPageDialogOpen &&
+            !state.busy && !state.restarting && update == null && !dialogClosing && !loadingClosing && !updateClosing
+        val captureOverlayBackdrop = overlayBackdrop != null && (
+            update != null || updateClosing ||
+                state.dialog != DialogKind.NONE || dialogClosing ||
+                state.busy || state.restarting || loadingClosing
+            )
         val rootContent: @Composable () -> Unit = {
             Box(Modifier.fillMaxSize()) {
                 CooglePredictiveBackStack(
@@ -246,7 +249,7 @@ fun CoogleScreen(
                     style = style,
                     backEnabled = backEnabled,
                     onPop = popSubPage,
-                    modifier = if (captureUpdateBackdrop) Modifier.layerBackdrop(updateBackdrop) else Modifier,
+                    modifier = if (captureOverlayBackdrop) Modifier.layerBackdrop(overlayBackdrop) else Modifier,
                 ) { page ->
                     when (page) {
                         SubPage.NONE -> if (style == UiStyle.COUI) {
@@ -265,8 +268,6 @@ fun CoogleScreen(
                                 onAbout = { subPage = SubPage.ABOUT },
                                 onRestart = onRestart,
                                 onUiStyle = onUiStyle,
-                                onDialogConfirm = onDialogConfirm,
-                                onDialogDismiss = onDialogDismiss,
                             )
                         } else {
                             MaterialCoogleApp(
@@ -284,8 +285,6 @@ fun CoogleScreen(
                                 onAbout = { subPage = SubPage.ABOUT },
                                 onRestart = onRestart,
                                 onUiStyle = onUiStyle,
-                                onDialogConfirm = onDialogConfirm,
-                                onDialogDismiss = onDialogDismiss,
                             )
                         }
                         SubPage.ABOUT -> AboutPage(
@@ -300,12 +299,31 @@ fun CoogleScreen(
                         SubPage.OPEN_SOURCE -> OpenSourcePage(
                             onBack = popSubPage,
                             onOpenUrl = onOpenUrl,
+                            onDialogOpenChange = { subPageDialogOpen = it },
                         )
                     }
                 }
+                if (style == UiStyle.COUI) {
+                    CouiCoogleDialog(
+                        current = state,
+                        saving = savingKeys.isNotEmpty(),
+                        backdrop = overlayBackdrop,
+                        onClosingChange = { dialogClosing = it },
+                        onConfirm = onDialogConfirm,
+                        onDismiss = onDialogDismiss,
+                    )
+                    CouiCoogleLoadingDialog(
+                        current = state,
+                        backdrop = overlayBackdrop,
+                        onClosingChange = { loadingClosing = it },
+                    )
+                } else {
+                    MaterialCoogleDialog(state, savingKeys.isNotEmpty(), onDialogConfirm, onDialogDismiss)
+                    MaterialCoogleLoadingDialog(state)
+                }
                 UpdateAvailableDialog(
-                    update = state.availableUpdate,
-                    backdrop = updateBackdrop,
+                    update = update,
+                    backdrop = overlayBackdrop,
                     onClosingChange = { updateClosing = it },
                     onDismiss = onDismissUpdate,
                     onOpenUrl = onOpenUrl,
@@ -336,8 +354,6 @@ private fun CouiCoogleApp(
     onAbout: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
-    onDialogConfirm: () -> Unit,
-    onDialogDismiss: () -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = initialTab.ordinal, pageCount = { MainTab.entries.size })
     val scope = rememberCoroutineScope()
@@ -411,15 +427,13 @@ private fun CouiCoogleApp(
                                 onSetting = onSetting,
                                 onCompanion = onCompanion,
                                 onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
-                                onRestart = onRestart,
+                                onRestart = { onInfo(DialogKind.RESTART) },
                                 onUiStyle = onUiStyle,
                                 onIconVisibility = onIconVisibility,
                                 onAbout = onAbout,
                             )
                         }
                     }
-                    CouiCoogleDialog(state, savingKeys.isNotEmpty(), onDialogConfirm, onDialogDismiss)
-                    CouiCoogleLoadingDialog(state)
                 }
             }
         }
@@ -498,6 +512,7 @@ internal fun CouiPageScaffold(
                         title = title,
                         subtitle = subtitle,
                         color = barColor,
+                        scrollBehavior = scrollBehavior,
                         navigationIcon = navIcon,
                         actions = barActions,
                         glow = glow,
@@ -786,8 +801,6 @@ private fun MaterialCoogleApp(
     onAbout: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
-    onDialogConfirm: () -> Unit,
-    onDialogDismiss: () -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = initialTab.ordinal, pageCount = { MainTab.entries.size })
     val scope = rememberCoroutineScope()
@@ -879,7 +892,7 @@ private fun MaterialCoogleApp(
                         onSetting = onSetting,
                         onCompanion = onCompanion,
                         onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
-                        onRestart = onRestart,
+                        onRestart = { onInfo(DialogKind.RESTART) },
                         onUiStyle = onUiStyle,
                         onIconVisibility = onIconVisibility,
                         onAbout = onAbout,
@@ -888,7 +901,6 @@ private fun MaterialCoogleApp(
             }
         }
     }
-    MaterialCoogleDialog(state, savingKeys.isNotEmpty(), onDialogConfirm, onDialogDismiss)
 }
 
 @Composable
@@ -1108,7 +1120,7 @@ private fun SettingsGroupBuilder.assistantSearchRows(
     onSetting: (String, Boolean) -> Unit,
     onHeyGoogleInfo: () -> Unit,
 ) {
-    val available = state.canToggleFeature
+    val available = state.canInteract
     val hey = state.features[FeaturePolicy.HEY_GOOGLE]
     item(FeaturePolicy.HEY_GOOGLE) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Mic else ControlIcons.Mic
@@ -1164,7 +1176,7 @@ private fun SettingsGroupBuilder.otherFeatureRows(
     savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
 ) {
-    val available = state.canToggleFeature
+    val available = state.canInteract
     val auto = state.features[FeaturePolicy.ANDROID_AUTO]
     item(FeaturePolicy.WALLET) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_wallet_coui) else ControlIcons.AccountBalanceWallet
@@ -1203,8 +1215,7 @@ private fun SettingsGroupBuilder.otherSettingsRows(
     onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
 ) {
-    val available = state.canToggleFeature
-    val companionEnabled = state.canInteract
+    val available = state.canInteract
     item(FeaturePolicy.GMS) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Unlock else ControlIcons.LockOpen
         ToggleRow(index, count, icon,
@@ -1226,7 +1237,7 @@ private fun SettingsGroupBuilder.otherSettingsRows(
         SettingRow(index, count, icon,
             stringResource(R.string.pref_companion_title),
             companionSummaryText(state),
-            enabled = companionEnabled,
+            enabled = available,
             onClick = onCompanion,
             onInfo = onCompanionInfo)
     }
@@ -1268,11 +1279,14 @@ private fun SettingsGroupBuilder.appearanceRows(
 private fun statusTexts(state: CoogleState): Pair<String, String> {
     val title = stringResource(when (state.connected) {
         true -> R.string.status_active
-        false -> R.string.status_inactive
+        false -> if (state.readFailed) R.string.status_read_failed else R.string.status_inactive
         null -> R.string.status_connecting
     })
-    val summary = if (state.connected == false) stringResource(R.string.status_inactive_hint)
-        else stringResource(R.string.status_version, BuildConfig.VERSION_NAME)
+    val summary = when {
+        state.readFailed -> stringResource(R.string.status_read_retry)
+        state.connected == false -> stringResource(R.string.status_inactive_hint)
+        else -> stringResource(R.string.status_version, BuildConfig.VERSION_NAME)
+    }
     return title to summary
 }
 
@@ -1282,7 +1296,7 @@ private fun featuresSummaryText(state: CoogleState): String =
     else stringResource(R.string.home_features_overview_summary, state.enabledFeatureCount, state.totalFeatureCount)
 
 @Composable
-private fun companionSummaryText(state: CoogleState): String = when {
+internal fun companionSummaryText(state: CoogleState): String = when {
     state.companionChecking -> stringResource(R.string.companion_checking)
     state.companionError.isNotEmpty() -> stringResource(R.string.companion_check_failed, state.companionError)
     else -> stringResource(state.companion.summaryRes)
@@ -1305,7 +1319,7 @@ private fun featureSummary(state: CoogleState, key: String, defaultSummary: Stri
 }
 
 @Composable
-private fun formatScopeList(packages: List<String>): String {
+internal fun formatScopeList(packages: List<String>): String {
     val separator = stringResource(R.string.scope_list_separator)
     return packages.map { pkg ->
         when (pkg) {
@@ -1668,127 +1682,4 @@ internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String,
                 uncheckedIconColor = MaterialTheme.colorScheme.surfaceContainerHighest)
         )
     }
-}
-
-private data class DialogTexts(
-    val title: String,
-    val message: String?,
-    val confirm: String,
-    val confirmEnabled: Boolean,
-    val dismiss: String?,
-)
-
-@Composable
-private fun resolveDialogTexts(state: CoogleState, saving: Boolean): DialogTexts {
-    val title = when (state.dialog) {
-        DialogKind.HEY_GOOGLE_INFO -> "Hey Google"
-        else -> stringResource(when (state.dialog) {
-            DialogKind.COMPANION -> state.companionDialogTitleRes
-            DialogKind.COMPANION_INFO -> R.string.pref_companion_title
-            DialogKind.RESTART -> R.string.dialog_restart_title
-            DialogKind.INSTALLED -> R.string.dialog_installed_title
-            DialogKind.HIDE_ICON -> R.string.dialog_hide_icon_title
-            DialogKind.ROOT_REQUIRED -> R.string.dialog_root_required_title
-            else -> R.string.dialog_failed_title
-        })
-    }
-    val message = when (state.dialog) {
-        DialogKind.COMPANION -> null
-        DialogKind.COMPANION_INFO -> stringResource(R.string.info_companion_message)
-        DialogKind.HEY_GOOGLE_INFO -> stringResource(R.string.info_hey_google_message)
-        DialogKind.RESTART -> stringResource(R.string.dialog_restart_message)
-        DialogKind.INSTALLED -> stringResource(if (state.companion == CompanionState.DISABLED)
-            R.string.dialog_installed_disabled
-            else if (state.features[FeaturePolicy.HEY_GOOGLE] == true)
-            R.string.dialog_installed_hey_google
-            else R.string.dialog_installed_default)
-        DialogKind.HIDE_ICON -> stringResource(R.string.dialog_hide_icon_message)
-        else -> state.dialogText
-    }
-    val confirm = stringResource(when (state.dialog) {
-        DialogKind.COMPANION -> state.companionConfirmRes
-        DialogKind.RESTART -> R.string.dialog_confirm_restart_scopes
-        DialogKind.HIDE_ICON -> R.string.dialog_confirm_hide
-        else -> R.string.dialog_confirm_ok
-    })
-    val confirmEnabled = !state.busy && !state.restarting &&
-        (state.dialog != DialogKind.RESTART || !saving) &&
-        (state.dialog != DialogKind.COMPANION || (state.connected == true && !state.scopePending && !state.companionChecking))
-    val dismiss = when (state.dialog) {
-        DialogKind.COMPANION, DialogKind.RESTART, DialogKind.HIDE_ICON -> stringResource(R.string.dialog_dismiss_cancel)
-        else -> null
-    }
-    return DialogTexts(title, message, confirm, confirmEnabled, dismiss)
-}
-
-@Composable
-private fun CouiCoogleDialog(current: CoogleState, saving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    val dialogTexts = if (current.dialog != DialogKind.NONE) resolveDialogTexts(current, saving) else null
-    CouiRetainedDialog(
-        data = dialogTexts,
-        backdrop = LocalPageBackdrop.current,
-        title = { it.title },
-        summary = { it.message },
-        onDismissRequest = onDismiss,
-    ) { texts, visible ->
-        if (texts.message == null) Spacer(Modifier.height(12.dp))
-        DialogButtonBar(
-            negative = texts.dismiss?.let { DialogButtonBarAction(it, onClick = { if (visible) onDismiss() }) },
-            positive = DialogButtonBarAction(texts.confirm, enabled = texts.confirmEnabled, onClick = { if (visible) onConfirm() }),
-        )
-    }
-}
-
-@Composable
-private fun MaterialCoogleDialog(current: CoogleState, saving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    if (current.dialog == DialogKind.NONE) return
-    val texts = resolveDialogTexts(current, saving)
-    val icon = when (current.dialog) {
-        DialogKind.COMPANION, DialogKind.COMPANION_INFO, DialogKind.INSTALLED -> ControlIcons.OutlinedExtension
-        DialogKind.HEY_GOOGLE_INFO -> ControlIcons.Mic
-        DialogKind.RESTART -> ControlIcons.Restart
-        DialogKind.HIDE_ICON -> ControlIcons.VisibilityOff
-        else -> ControlIcons.Info
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        icon = {
-            if (current.dialog == DialogKind.RESTART) MaterialControlIcon(icon) else Icon(icon, null)
-        },
-        title = { Text(texts.title) },
-        text = texts.message?.let { message ->
-            {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(message)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm, enabled = texts.confirmEnabled) { Text(texts.confirm) }
-        },
-        dismissButton = texts.dismiss?.let { label -> { TextButton(onClick = onDismiss) { Text(label) } } }
-    )
-}
-
-@Composable
-private fun CouiCoogleLoadingDialog(current: CoogleState) {
-    val activeTextRes = when {
-        current.dialog != DialogKind.NONE -> null
-        current.busy -> R.string.loading_installing_companion
-        current.restarting -> R.string.loading_restarting_scopes
-        else -> null
-    }
-    var closingTextRes by remember { mutableStateOf<Int?>(null) }
-    val shownTextRes = activeTextRes ?: closingTextRes ?: return
-    if (activeTextRes != null) SideEffect { closingTextRes = activeTextRes }
-    val backdrop = LocalPageBackdrop.current
-    OverlayLoadingDialog(
-        show = activeTextRes != null,
-        text = stringResource(shownTextRes),
-        onDismissFinished = { closingTextRes = null },
-        backgroundModifier = Modifier.dialogBackdrop(backdrop),
-        backgroundColor = if (backdrop == null) DialogDefaults.backgroundColor() else Color.Transparent,
-        materialStroke = backdrop != null,
-    )
 }

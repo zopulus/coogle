@@ -10,7 +10,7 @@ import io.github.zopulus.coogle.NativeCircleGestureListener
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
 import java.lang.reflect.Proxy
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Launch conditions shared by the domestic gesture routes; the international manager runs itself. */
 internal object NativeCircleStart {
@@ -25,10 +25,10 @@ internal object NativeCircleStart {
             val manager = ModernReflect.findClass(
                 "com.oplus.systemui.navigationbar.gesture.otherbusiness.circlesearch.OplusCircleToSearchManagerExImpl",
                 loader)
-            usesDomesticBridge = manager.declaredMethods.none { it.name == "registerObservers" }
-            if (!usesDomesticBridge) return
+            if (manager.declaredMethods.any { it.name == "registerObservers" }) return
             val resolved = Binding(loader)
             binding = resolved
+            usesDomesticBridge = true
             Handler(Looper.getMainLooper()).post {
                 if (!resolved.ensureSplitObserver()) {
                     HookLog.w("NativeCircleStart", "Split-screen observer unavailable; will retry on gesture")
@@ -83,6 +83,7 @@ internal object NativeCircleStart {
         @Volatile private var splitMinimized = false
         private var observingSplit = false
         private var needsRecentsCallback: Boolean? = null
+        private val pendingRecents = AtomicReference<Any?>()
 
         init {
             require(getFlags.returnType == Long::class.javaPrimitiveType)
@@ -135,9 +136,11 @@ internal object NativeCircleStart {
                 }
                 val service = launcherService() ?: return
                 val proxy = getProxy.invoke(service) ?: return
-                val pending = AtomicBoolean(true)
+                // A late response for an earlier press cannot launch a second search.
+                val request = Any()
+                pendingRecents.set(request)
                 val listener = Proxy.newProxyInstance(remoteListener.classLoader, arrayOf(remoteListener)) { _, method, _ ->
-                    if (method.name == "onResult" && pending.getAndSet(false)) finish()
+                    if (method.name == "onResult" && pendingRecents.compareAndSet(request, null)) finish()
                     null
                 }
                 val callback = remoteConstructor.newInstance(listener, main)

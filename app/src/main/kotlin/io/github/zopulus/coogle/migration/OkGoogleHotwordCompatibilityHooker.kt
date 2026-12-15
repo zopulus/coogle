@@ -4,6 +4,8 @@ package io.github.zopulus.coogle.migration
 import android.content.AttributionSource
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Process
+import android.os.SystemClock
 import io.github.libxposed.api.XposedInterface
 import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
@@ -32,8 +34,11 @@ internal object OkGoogleHotwordCompatibilityHooker {
         "com.android.server.pm.permission.PermissionManagerServiceImpl",
         "com.android.server.pm.permission.PermissionManagerService\$PermissionCheckerService",
     )
+    private const val UID_CACHE_TTL_MS = 5_000L
+    private data class CachedUidResult(val isGoogle: Boolean, val expiresAtMs: Long)
+
     private val installedClasses = ConcurrentHashMap.newKeySet<String>()
-    private val googleUidCache = ConcurrentHashMap<Int, Boolean>()
+    private val googleUidCache = ConcurrentHashMap<Int, CachedUidResult>()
     private val packageNameExtractors = ConcurrentHashMap<Class<*>, (Any) -> String?>()
     private val loggedFirstPackageBypass = AtomicBoolean(false)
     private val loggedFirstUidBypass = AtomicBoolean(false)
@@ -172,10 +177,12 @@ internal object OkGoogleHotwordCompatibilityHooker {
         }
         for (index in objIndices) {
             val argument = chain.getArg(index) ?: continue
-            if (hasGooglePackageName(argument)) {
+            val pkg = extractPackageName(argument) ?: continue
+            if (pkg == GOOGLE_APP_PACKAGE) {
                 logFirstPackageBypass(permission)
                 return permission
             }
+            return null
         }
         val owner = chain.thisObject
         for (index in intIndices) {
@@ -201,22 +208,27 @@ internal object OkGoogleHotwordCompatibilityHooker {
     }
 
     private fun isGoogleUid(uid: Int, owner: Any?): Boolean {
-        if (uid <= 0) return false
+        if (uid <= 0 || uid % 100_000 < Process.FIRST_APPLICATION_UID) return false
+        val now = SystemClock.elapsedRealtime()
+        googleUidCache[uid]?.let { cached ->
+            if (now < cached.expiresAtMs) return cached.isGoogle
+        }
         // An unavailable boot-time context is unresolved, not a negative package lookup.
         val context = AssistantRuntime.systemContext
             ?: AssistantRuntime.findContext(owner)?.also {
                 AssistantRuntime.systemContext = it.applicationContext ?: it
             }
             ?: return false
-        return googleUidCache.getOrPut(uid) {
-            context.packageManager.getPackagesForUid(uid)?.contains(GOOGLE_APP_PACKAGE) == true
-        }
+        val packages = context.packageManager.getPackagesForUid(uid) ?: return false
+        val matched = packages.contains(GOOGLE_APP_PACKAGE)
+        googleUidCache[uid] = CachedUidResult(matched, now + UID_CACHE_TTL_MS)
+        return matched
     }
 
-    private fun hasGooglePackageName(value: Any): Boolean {
-        if (value is AttributionSource) return value.packageName == GOOGLE_APP_PACKAGE
+    private fun extractPackageName(value: Any): String? {
+        if (value is AttributionSource) return value.packageName
         val extractor = packageNameExtractors.computeIfAbsent(value.javaClass, ::resolvePackageNameExtractor)
-        return extractor(value) == GOOGLE_APP_PACKAGE
+        return extractor(value)
     }
 
     private fun resolvePackageNameExtractor(cls: Class<*>): (Any) -> String? {

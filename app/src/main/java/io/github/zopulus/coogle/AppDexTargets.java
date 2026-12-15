@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -56,17 +58,56 @@ final class AppDexTargets implements AutoCloseable {
 
     List<Method> resolve(String feature) throws ReflectiveOperationException, IOException {
         ensureLoaded();
-        if (!FeaturePolicy.LENS.equals(feature) && !FeaturePolicy.CAMERA_LENS.equals(feature)
-                && !FeaturePolicy.ANDROID_AUTO.equals(feature)
-                && !ActionButtonLensBinding.CACHE_FEATURE.equals(feature))
-            throw new IllegalArgumentException("Unsupported dynamic feature");
         // Revised locators must not reuse old descriptors or deterministic misses.
         String cacheKey = switch (feature) {
-            case FeaturePolicy.LENS -> feature + ".controllers-v7";
+            case FeaturePolicy.LENS -> feature + ".controllers-v8";
             case FeaturePolicy.CAMERA_LENS -> feature + ".native-v1";
             case FeaturePolicy.ANDROID_AUTO -> feature + ".wireless-v1";
-            default -> feature;
+            case ActionButtonLensBinding.CACHE_FEATURE -> feature;
+            default -> throw new IllegalArgumentException("Unsupported dynamic feature");
         };
+        List<Method> cached = cachedMethods(feature, cacheKey);
+        if (cached != null) return cached;
+        if (!FeaturePolicy.LENS.equals(feature) || cache == null) return scan(feature, cacheKey);
+
+        // googleapp and search start together. Never wait on a valid cache hit.
+        FileChannel owner = acquireLensLock();
+        try {
+            stored.clear();
+            loaded = false;
+            ensureLoaded();
+            cached = cachedMethods(feature, cacheKey);
+            if (cached != null) return cached;
+            return scan(feature, cacheKey);
+        } finally {
+            try {
+                publishCache();
+            } finally {
+                if (owner != null) try { owner.close(); } catch (IOException ignored) {}
+            }
+        }
+    }
+
+    private FileChannel acquireLensLock() {
+        FileChannel channel = null;
+        try {
+            channel = FileChannel.open(new File(cache.getParentFile(), "coogle_lens.lock").toPath(),
+                    StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            long start = System.nanoTime();
+            do {
+                if (channel.tryLock() != null) return channel;
+                Thread.sleep(12);
+            } while (System.nanoTime() - start < 350_000_000L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException unavailable) {
+            // Missing storage or a concurrent in-process request must not disable Lens.
+        }
+        if (channel != null) try { channel.close(); } catch (IOException ignored) {}
+        return null;
+    }
+
+    private List<Method> cachedMethods(String feature, String cacheKey) {
         String saved = stored.getProperty(cacheKey);
         if (saved != null) {
             if (saved.isEmpty()) return List.of();
@@ -79,8 +120,11 @@ final class AppDexTargets implements AutoCloseable {
                 // Stale or incompatible cached targets require a fresh scan.
             }
             stored.remove(cacheKey);
-            dirty = true;
         }
+        return null;
+    }
+
+    private List<Method> scan(String feature, String cacheKey) throws ReflectiveOperationException {
         bridge();
         List<Method> methods = switch (feature) {
             case FeaturePolicy.LENS -> findLens();
@@ -173,30 +217,23 @@ final class AppDexTargets implements AutoCloseable {
                 .returnType("java.lang.String").paramCount(0)
                 .usingStrings(List.of("getOcrScannerAppLabel: metaKey="))));
         var launches = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
-                .returnType("void").paramCount(2)
-                .usingStrings(List.of("longPressStartApp currentScene = "))));
+                .returnType("void").usingStrings(List.of("longPressStartApp currentScene = "))));
         if (labels.size() != 1 || launches.size() != 1) return List.of();
-        var dispatch = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
-                .declaredClass(launches.get(0).getClassName()).returnType("void")
-                .paramTypes("android.content.Intent", "java.lang.String", "java.lang.String")));
+        MethodData keyHandler = launches.get(0);
+        // Gesture 8.6 posts the completed Intent to SpruceLauncher from the key handler.
+        boolean remote = keyHandler.getParamTypeNames().equals(List.of("boolean"));
+        if (!remote && keyHandler.getParamCount() != 2) return List.of();
+        var dispatch = bridge.findMethod(FindMethod.create().matcher(remote
+                ? MethodMatcher.create().returnType("void")
+                    .paramTypes("android.content.Context", "android.content.Intent", "int", "boolean")
+                    .usingStrings(List.of("SpruceLauncher", "startActivityWithRemoteAnim: threadId: "))
+                : MethodMatcher.create().declaredClass(keyHandler.getClassName()).returnType("void")
+                    .paramTypes("android.content.Intent", "java.lang.String", "java.lang.String")));
         if (dispatch.size() != 1) return List.of();
-        var installed = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
-                .returnType("boolean").paramTypes("java.lang.String", "int", "android.content.Context")
-                .usingStrings(List.of("isAppInstalled result="))));
-        if (installed.size() != 1) return List.of();
-        MethodData availability = null;
-        for (MethodData caller : installed.get(0).getCallers()) {
-            if (!caller.isMethod() || !caller.getClassName().equals(installed.get(0).getClassName())) continue;
-            Method method = caller.getMethodInstance(loader);
-            if (method.getReturnType() == boolean.class && Modifier.isStatic(method.getModifiers())
-                    && List.of(method.getParameterTypes()).equals(List.of(String.class, int.class, android.content.Context.class))) {
-                if (availability != null) return List.of();
-                availability = caller;
-            }
-        }
+        MethodData availability = remote ? findKeyAvailability(keyHandler) : findLegacyKeyAvailability();
         if (availability == null) return List.of();
         var binders = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
-                .declaredClass(launches.get(0).getClassName()).returnType("void")
+                .declaredClass(keyHandler.getClassName()).returnType("void")
                 .paramTypes("android.content.Intent", "java.lang.String").usingStrings(List.of("setBinderInfo bindService"))));
         var hints = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
                 .returnType("void").paramTypes("int", "java.lang.String", "java.lang.String", "java.lang.Object", "java.lang.String", "boolean")
@@ -218,6 +255,37 @@ final class AppDexTargets implements AutoCloseable {
         if (callers.size() > 16) return List.of();
         result.addAll(callers);
         return result;
+    }
+
+    private static MethodData findKeyAvailability(MethodData handler) {
+        MethodData found = null;
+        for (MethodData method : handler.getInvokes()) {
+            if (!method.getReturnTypeName().equals("boolean")
+                    || !method.getParamTypeNames().equals(List.of("android.content.Context", "int", "java.lang.String"))
+                    || !method.getUsingStrings().contains("isAppHide result=")) continue;
+            // Short and long press call the same visibility check.
+            if (found != null && !found.getDescriptor().equals(method.getDescriptor())) return null;
+            found = method;
+        }
+        return found;
+    }
+
+    private MethodData findLegacyKeyAvailability() throws ReflectiveOperationException {
+        var installed = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                .returnType("boolean").paramTypes("java.lang.String", "int", "android.content.Context")
+                .usingStrings(List.of("isAppInstalled result="))));
+        if (installed.size() != 1) return null;
+        MethodData availability = null;
+        for (MethodData caller : installed.get(0).getCallers()) {
+            if (!caller.isMethod() || !caller.getClassName().equals(installed.get(0).getClassName())) continue;
+            Method method = caller.getMethodInstance(loader);
+            if (method.getReturnType() == boolean.class && Modifier.isStatic(method.getModifiers())
+                    && List.of(method.getParameterTypes()).equals(List.of(String.class, int.class, android.content.Context.class))) {
+                if (availability != null) return null;
+                availability = caller;
+            }
+        }
+        return availability;
     }
 
     private List<Method> findCameraLens() throws ReflectiveOperationException {
@@ -352,18 +420,22 @@ final class AppDexTargets implements AutoCloseable {
         try {
             if (bridge != null) bridge.close();
         } finally {
-            if (dirty && cache != null) {
-                File temporary = null;
-                try {
-                    temporary = File.createTempFile("coogle_google_targets", ".tmp", cache.getParentFile());
-                    try (var output = Files.newOutputStream(temporary.toPath())) { stored.store(output, "Coogle DexKit targets"); }
-                    Files.move(temporary.toPath(), cache.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException | RuntimeException unavailable) {
-                    // Unwritable cache must not prevent feature installation.
-                } finally {
-                    if (temporary != null) temporary.delete();
-                }
-            }
+            publishCache();
+        }
+    }
+
+    private void publishCache() {
+        if (!dirty || cache == null) return;
+        dirty = false;
+        File temporary = null;
+        try {
+            temporary = File.createTempFile("coogle_google_targets", ".tmp", cache.getParentFile());
+            try (var output = Files.newOutputStream(temporary.toPath())) { stored.store(output, "Coogle DexKit targets"); }
+            Files.move(temporary.toPath(), cache.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException unavailable) {
+            // Unwritable cache must not prevent feature installation.
+        } finally {
+            if (temporary != null) temporary.delete();
         }
     }
 }

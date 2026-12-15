@@ -11,7 +11,10 @@ prepare_privapp_dir() {
 }
 prepare_google_mount() {
     local google_dir="$1/system/priv-app/GoogleQuickSearchBox" auto_dir="$1/system/priv-app/AndroidAuto" backend nomount_active=0
-    [ -d "$google_dir" ] || return 1
+    has_apk_set "$google_dir" "$1/google-staged-info" || return 1
+    if [ -d "$auto_dir" ]; then
+        has_auto_payload "$1" "$1/auto-staged-info" || return 1
+    fi
     backend=$(readlink -f /data/adb/metamodule 2>/dev/null)
     # NoMount can load its driver later in metamount.sh; version probing is too early here.
     if [ -f "$backend/module.prop" ] && grep -q '^id=nomount$' "$backend/module.prop" &&

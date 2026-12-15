@@ -17,6 +17,13 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 
 internal object AssistantFeatureHooks {
+    internal val SYSTEM_SERVER_PM_CLASSES = listOf(
+        "com.android.server.pm.PackageManagerService",
+        "com.android.server.pm.IPackageManagerBase",
+        "com.android.server.pm.PackageManagerService\$IPackageManagerImpl",
+        "com.android.server.pm.ComputerEngine",
+    )
+
     @Volatile
     var maskCnGmsInSystemServer: Boolean = false
 
@@ -102,11 +109,14 @@ internal object AssistantFeatureHooks {
                 targetClass.declaredMethods
                     .filter { method ->
                         method.name == "hasSystemFeature" &&
+                            !Modifier.isAbstract(method.modifiers) &&
                             method.parameterTypes.firstOrNull() == String::class.java &&
-                            (method.returnType == java.lang.Boolean.TYPE ||
-                                method.returnType == java.lang.Boolean::class.java)
+                            (method.parameterCount < 2 || method.parameterTypes[1] == Int::class.javaPrimitiveType) &&
+                            (method.returnType == Boolean::class.javaPrimitiveType ||
+                                method.returnType == Boolean::class.javaObjectType)
                     }
                     .forEach { method ->
+                        val versioned = method.parameterCount >= 2
                         XposedBridge.hookInterceptor(method) { chain ->
                             val name = chain.getArg(0) as? String
                             when {
@@ -114,6 +124,7 @@ internal object AssistantFeatureHooks {
                                     (name == "cn.google.services" ||
                                         name == "com.google.android.feature.services_updater") -> false
                                 name == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
+                                    (!versioned || (chain.getArg(1) as? Int ?: 0) <= 0) &&
                                     FeatureConfig.enabled(FeaturePolicy.NAVIGATION) -> true
                                 else -> chain.proceed()
                             }
@@ -135,43 +146,38 @@ internal object AssistantFeatureHooks {
         if (packageName == SYSTEM_PACKAGE) {
             // The service-side hook makes the synthetic XML feature visible to unscoped
             // clients such as the Google app too, matching a real permissions XML entry.
-            listOf(
-                "com.android.server.pm.PackageManagerService",
-                "com.android.server.pm.PackageManagerService\$IPackageManagerImpl",
-            ).forEach { className ->
-                XposedHelpers.findClassIfExists(className, classLoader)
+            SYSTEM_SERVER_PM_CLASSES.forEach { className ->
+                (XposedHelpers.findClassIfExists(className, classLoader)
+                    ?: XposedHelpers.findClassIfExists(className, ClassLoader.getSystemClassLoader()))
                     ?.let(::installSystemServerHasFeatureHooks)
             }
         }
-        val localClasses = if (packageName == SYSTEM_PACKAGE) {
-            listOf("android.app.ApplicationPackageManager", "com.android.server.pm.ComputerEngine")
-        } else {
-            listOf("android.app.ApplicationPackageManager")
-        }
         val group = "$packageName:contextual-search-system-feature"
-        localClasses.forEach { className ->
-            val cls = XposedHelpers.findClassIfExists(className, classLoader) ?: return@forEach
-            if (!markClassHooked(cls, group)) return@forEach
-            runCatching {
-                XposedBridge.atomic {
-                    cls.declaredMethods
-                        .filter { method ->
-                            method.name == "hasSystemFeature" &&
-                                method.returnType == java.lang.Boolean.TYPE &&
-                                method.parameterTypes.firstOrNull() == String::class.java
+        val cls = XposedHelpers.findClassIfExists("android.app.ApplicationPackageManager", classLoader) ?: return
+        if (!markClassHooked(cls, group)) return
+        runCatching {
+            XposedBridge.atomic {
+                cls.declaredMethods
+                    .filter { method ->
+                        method.name == "hasSystemFeature" &&
+                            !Modifier.isAbstract(method.modifiers) &&
+                            method.returnType == java.lang.Boolean.TYPE &&
+                            method.parameterTypes.firstOrNull() == String::class.java &&
+                            (method.parameterCount < 2 || method.parameterTypes[1] == Int::class.javaPrimitiveType)
+                    }
+                    .forEach { method ->
+                        val versioned = method.parameterCount >= 2
+                        XposedBridge.hookInterceptor(method) { chain ->
+                            if (chain.getArg(0) == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
+                                (!versioned || (chain.getArg(1) as? Int ?: 0) <= 0) &&
+                                FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true
+                            else chain.proceed()
                         }
-                        .forEach { method ->
-                            XposedBridge.hookInterceptor(method) { chain ->
-                                if (chain.getArg(0) == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
-                                    FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true
-                                else chain.proceed()
-                            }
-                        }
-                }
-            }.onFailure {
-                unmarkClassHooked(cls, group)
-                log("Failed to expose contextual-search system feature in $className", it)
+                    }
             }
+        }.onFailure {
+            unmarkClassHooked(cls, group)
+            log("Failed to expose contextual-search system feature in android.app.ApplicationPackageManager", it)
         }
     }
     fun resolveStaticBooleanField(cls: Class<*>, fieldName: String): Field? =

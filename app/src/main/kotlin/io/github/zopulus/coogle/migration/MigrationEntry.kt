@@ -11,17 +11,17 @@ internal object MigrationEntry {
     @JvmStatic fun hookWalletPreview(loader: ClassLoader, apk: String, dataDir: String) =
         WalletPreviewHooks.install(loader, apk, dataDir)
     @JvmStatic fun hookPackage(packageName: String, loader: ClassLoader) {
-        if (packageName == "com.android.systemui") WalletKeyguardHooks.hook(loader)
-        if (packageName == "com.oplus.wallpapers") {
-            if (FeatureConfig.enabled(FeaturePolicy.QUICK_ENTRIES)) WallpaperQuickEntryHooks.install(loader)
-            return
-        }
-        if (packageName == "com.android.systemui" && FeatureConfig.enabled(FeaturePolicy.QUICK_ENTRIES))
-            NativeQuickEntryHooks.install(loader)
-        if (packageName == "com.google.android.googlequicksearchbox") {
-            OkGoogleHotwordCompatibilityHooker.hookGoogleApp(loader)
-        } else {
-            AssistantHooker.hook(packageName, loader)
+        when (packageName) {
+            "com.oplus.wallpapers" -> if (FeatureConfig.enabled(FeaturePolicy.QUICK_ENTRIES))
+                WallpaperQuickEntryHooks.install(loader)
+            "com.google.android.googlequicksearchbox" -> OkGoogleHotwordCompatibilityHooker.hookGoogleApp(loader)
+            else -> {
+                if (packageName == "com.android.systemui") {
+                    WalletKeyguardHooks.hook(loader)
+                    if (FeatureConfig.enabled(FeaturePolicy.QUICK_ENTRIES)) NativeQuickEntryHooks.install(loader)
+                }
+                AssistantHooker.hook(packageName, loader)
+            }
         }
     }
     @JvmStatic fun hookSystem(loader: ClassLoader) {

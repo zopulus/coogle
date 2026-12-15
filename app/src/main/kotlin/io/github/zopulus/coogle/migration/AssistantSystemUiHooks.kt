@@ -301,11 +301,13 @@ internal object AssistantSystemUiHooks {
         val key = "systemui:application-attach"
         if (!installedHooks.add(key)) return
         runCatching {
-            var handle: XposedInterface.HookHandle? = null
+            val handleRef = java.util.concurrent.atomic.AtomicReference<XposedInterface.HookHandle?>()
+            val retired = java.util.concurrent.atomic.AtomicBoolean(false)
             val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
-            handle = XposedBridge.hookInterceptor(attach) { chain ->
+            val installed = XposedBridge.hookInterceptor(attach) { chain ->
                 val result = chain.proceed()
                 val context = chain.getArg(0) as? Context ?: return@hookInterceptor result
+                if (context.packageName != SYSTEM_UI_PACKAGE) return@hookInterceptor result
                 if (systemContext == null) {
                     systemContext = context.applicationContext ?: context
                 }
@@ -316,9 +318,13 @@ internal object AssistantSystemUiHooks {
                 ).filterNotNull().distinct().forEach { classLoader ->
                     hookSystemUiExperimentalRoutes(classLoader)
                 }
-                runCatching { handle?.unhook() }
-                handle = null
+                retired.set(true)
+                handleRef.getAndSet(null)?.let { runCatching { it.unhook() } }
                 result
+            }
+            handleRef.set(installed)
+            if (retired.get()) {
+                handleRef.getAndSet(null)?.let { runCatching { it.unhook() } }
             }
         }.onFailure {
             installedHooks.remove(key)

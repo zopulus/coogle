@@ -30,7 +30,7 @@
     <string name="companion_unknown">尚未检测</string>
     <string name="companion_missing">未安装</string>
     <string name="companion_disabled">已安装，未启用</string>
-    <string name="companion_update_required">有可用更新</string>
+    <string name="companion_update_required">需要更新附属模块才能使用相关功能</string>
     <string name="companion_ready">已安装并启用</string>
     <string name="companion_pending">已安装，重启设备生效</string>
     <string name="companion_check_failed">检测失败：%1$s</string>
@@ -207,4 +207,17 @@
     <string name="oss_desc_kernelsu">Material 3 Expressive 界面布局与分段列表交互参考。</string>
     <string name="oss_desc_luckytool">ColorOS 系统特性与模块适配经验参考。</string>
     <string name="oss_desc_lucide">顶栏与重启弹窗使用的开源矢量线性图标（rotate-cw）。</string>
+    <string name="status_read_failed">配置读取失败</string>
+    <string name="status_read_retry">框架已连接，重新进入 Coogle 将重试。</string>
+    <string name="err_wallet_recovery">钱包设置未完全恢复，请核对电源键手势和默认付款应用。</string>
+    <string name="err_companion_sync">附属模块已安装，重新进入 Coogle 将重试同步配置。</string>
+    <string name="companion_mismatch">附属模块配置与开关不一致，请核对开关并重新同步。</string>
+    <string name="companion_update_available">有可用更新</string>
+    <string name="toast_system_reboot_needed">系统配置已保存，重启设备后生效。</string>
+    <string name="toast_reload_affected">设置已保存，可从顶栏重载相关应用</string>
+    <string name="dialog_restart_selected">将关闭以下应用以重载配置。请在完成后重新打开。\n\n%1$s\n\n操作会请求 Root 授权。</string>
+    <string name="detector_dsp">当前已初始化 DSP 语音检测</string>
+    <string name="detector_software">当前使用软件语音检测</string>
+    <string name="detector_inactive">当前未检测到活动的语音唤醒会话</string>
+    <string name="detector_unknown">暂时无法读取语音检测状态</string>
 </resources>

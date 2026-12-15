@@ -9,7 +9,7 @@ import java.util.Locale;
 
 /** Replace the scanner's resources and Intent while preserving native key handling and animation. */
 final class ActionButtonLensHooks {
-    private Context moduleContext;
+    private Context hostContext, moduleContext;
     private Resources moduleResources;
     private Resources localizedResources;
     private Locale cachedLocale;
@@ -29,6 +29,7 @@ final class ActionButtonLensHooks {
                             || !state.enabled()) return chain.proceed();
                     try {
                         Context host = binding.context(chain.getThisObject());
+                        if (ActionButtonLensLaunch.availableEntry(host) == null) return chain.proceed();
                         binding.showHint(host, R.drawable.action_lens_tab, state.string(host, R.string.action_lens_hint));
                         return null;
                     } catch (ReflectiveOperationException failure) {
@@ -36,11 +37,14 @@ final class ActionButtonLensHooks {
                         return chain.proceed();
                     }
                 });
+                int ownerIndex = binding.remoteLaunch ? 2 : 0;
                 hooks.install(binding.availability, chain -> {
-                    String owner = (String) chain.getArg(0);
+                    String owner = (String) chain.getArg(ownerIndex);
                     if (!ActionButtonLensBinding.SCANNER.equals(owner) || !state.enabled()) return chain.proceed();
+                    Context host = (Context) chain.getArg(binding.remoteLaunch ? 0 : 2);
+                    if (ActionButtonLensLaunch.availableEntry(host) == null) return chain.proceed();
                     Object[] args = chain.getArgs().toArray();
-                    args[0] = ActionButtonLensLaunch.PACKAGE;
+                    args[ownerIndex] = ActionButtonLensLaunch.PACKAGE;
                     // Native code still checks the selected user's installation and hidden-app state.
                     return chain.proceed(args);
                 });
@@ -51,6 +55,7 @@ final class ActionButtonLensHooks {
                     return result;
                 });
                 hooks.install(binding.label, chain -> state.enabled() && chain.getThisObject() instanceof Context host
+                        && ActionButtonLensLaunch.availableEntry(host) != null
                         ? state.string(host, R.string.action_lens_label) : chain.proceed());
                 hooks.install(Resources.class.getDeclaredMethod("getDrawableForDensity", int.class, int.class, Resources.Theme.class), chain -> {
                     if (!state.ready) return chain.proceed();
@@ -61,20 +66,29 @@ final class ActionButtonLensHooks {
                             || !ActionButtonLensBinding.PACKAGE.equals(resources.getResourcePackageName(id))) {
                         return chain.proceed();
                     }
+                    if (ActionButtonLensLaunch.availableEntry(state.hostContext) == null) return chain.proceed();
                     int replacement = id == state.colorId ? R.drawable.action_lens_color : R.drawable.action_lens_tab;
                     return state.moduleResources.getDrawableForDensity(replacement, (int) chain.getArg(1), null);
                 });
+                int intentIndex = binding.remoteLaunch ? 1 : 0;
                 hooks.install(binding.launch, chain -> {
-                    Intent intent = (Intent) chain.getArg(0);
-                    if (intent == null || !ActionButtonLensBinding.matches(
-                            (String) chain.getArg(1), (String) chain.getArg(2), intent.getAction()) || !state.enabled())
-                        return chain.proceed();
-                    Context context = binding.context(chain.getThisObject());
+                    Intent intent = (Intent) chain.getArg(intentIndex);
+                    if (intent == null || !state.enabled()) return chain.proceed();
+                    Context context;
+                    if (binding.remoteLaunch) {
+                        if (!ActionButtonLensBinding.matchesRemote(intent)) return chain.proceed();
+                        context = (Context) chain.getArg(0);
+                    } else {
+                        if (!ActionButtonLensBinding.SCENE.equals(chain.getArg(1))
+                                || !ActionButtonLensBinding.SCANNER.equals(chain.getArg(2))
+                                || !ActionButtonLensBinding.ACTION.equals(intent.getAction())) return chain.proceed();
+                        context = binding.context(chain.getThisObject());
+                    }
                     Intent lens = ActionButtonLensLaunch.destination(intent, context);
                     if (lens == null) return chain.proceed();
                     Object[] args = chain.getArgs().toArray();
-                    args[0] = lens;
-                    args[2] = ActionButtonLensLaunch.PACKAGE;
+                    args[intentIndex] = lens;
+                    if (!binding.remoteLaunch) args[2] = ActionButtonLensLaunch.PACKAGE;
                     return chain.proceed(args);
                 });
                 for (int i = 6; i < found.size(); i++) hooks.deoptimize(found.get(i));
@@ -89,6 +103,7 @@ final class ActionButtonLensHooks {
         colorId = resources.getIdentifier("ac_ocrscanner_middle_icon", "drawable", ActionButtonLensBinding.PACKAGE);
         tabId = resources.getIdentifier("ac_tab_icon_ocrscanner", "drawable", ActionButtonLensBinding.PACKAGE);
         if (colorId == 0 || tabId == 0) return;
+        hostContext = context;
         moduleContext = context.createPackageContext(BuildConfig.APPLICATION_ID, 0);
         moduleResources = moduleContext.getResources();
         moduleResources.getDrawable(R.drawable.action_lens_color, null);

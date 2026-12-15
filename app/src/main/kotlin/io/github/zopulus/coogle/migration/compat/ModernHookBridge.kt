@@ -75,10 +75,12 @@ internal object ModernHookBridge {
         methodName: String,
         callback: XposedInterface.Hooker,
     ): Set<XposedInterface.HookHandle> = atomic {
-        hookClass.declaredMethods
-            .asSequence()
-            .filter { it.name == methodName }
-            .map { hookInterceptor(it, callback) }
-            .toSet()
+        val methods = hookClass.declaredMethods.filter {
+            it.name == methodName && !java.lang.reflect.Modifier.isAbstract(it.modifiers)
+        }
+        if (methods.isEmpty()) {
+            throw NoSuchMethodException("${hookClass.name}#$methodName")
+        }
+        methods.mapTo(LinkedHashSet(methods.size)) { hookInterceptor(it, callback) }
     }
 }

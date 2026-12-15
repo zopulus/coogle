@@ -17,11 +17,11 @@ final class ActionButtonLensLaunch {
     static final String PACKAGE = "com.google.android.googlequicksearchbox";
     private static final String ENTRY = "com.google.android.apps.lens.MainActivity";
 
-    private static ComponentName availableEntry(Context context) {
+    static ComponentName availableEntry(Context context) {
         ComponentName direct = new ComponentName(PACKAGE, ENTRY);
         try {
             var info = context.getPackageManager().getActivityInfo(direct, 0);
-            return info.enabled && info.exported && PACKAGE.equals(info.packageName) ? direct : null;
+            return info.enabled && info.exported && info.applicationInfo.enabled && PACKAGE.equals(info.packageName) ? direct : null;
         } catch (PackageManager.NameNotFoundException missing) {
             return null;
         }

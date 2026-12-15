@@ -6,36 +6,46 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import static io.github.zopulus.coogle.RootShell.run;
 
-/** Root is used only after the user asks to check/install the companion. */
+/** Privileged operations for companion state, installation and configuration. */
 final class CompanionInstaller {
     private static final String DIR="/data/adb/modules/coogle_companion";
     static final int REQUIRED_PAYLOAD_REVISION = 5;
-    record CheckResult(String state, boolean autoConfigured) {}
+    record CheckResult(String state, boolean hey, boolean auto) {}
     static CheckResult checkResult() throws Exception {
-        String raw = run(statusCommand() + "; if [ -f \"$d/features.conf\" ] && grep -q '^auto=1$' \"$d/features.conf\" 2>/dev/null; then echo AUTO_ON; else echo AUTO_OFF; fi", 20).trim();
-        int split = raw.lastIndexOf('\n');
+        String raw = run(statusCommand() + "; printf 'CONFIG\\n'; cat \"$d/$config\" 2>/dev/null || true", 20).trim();
+        int split = raw.lastIndexOf("\nCONFIG");
         if (split < 0) throw new UserException(R.string.err_companion_status);
-        String autoLine = raw.substring(split + 1).trim();
-        String statePart = raw.substring(0, split);
-        return new CheckResult(state(statePart), "AUTO_ON".equals(autoLine));
+        String state = state(raw.substring(0, split));
+        String config = raw.substring(split + "\nCONFIG".length()).trim();
+        if (CompanionSettings.installed(state) && !config.matches("hey=[01]\\nauto=[01]"))
+            throw new UserException(R.string.err_companion_status);
+        return new CheckResult(state, config.startsWith("hey=1"), config.endsWith("auto=1"));
     }
-    static String setFeatures(boolean heyGoogle, boolean androidAuto) throws Exception {
-        return state(run(controlCommand(heyGoogle, androidAuto), 30));
+    // Only queried on demand. Never persist the live detector state in module.prop.
+    static String detectorState() throws Exception {
+        return run("d=" + DIR + "; [ -s \"$d/hotword-status.awk\" ] || exit 1; "
+                + "set -o pipefail; dumpsys -t 4 voiceinteraction 2>/dev/null | "
+                + "if [ -x /data/adb/ksu/bin/busybox ]; then /data/adb/ksu/bin/busybox awk -f \"$d/hotword-status.awk\"; "
+                + "else awk -f \"$d/hotword-status.awk\"; fi", 7).trim();
     }
-    static String controlCommand(boolean heyGoogle, boolean androidAuto) {
+
+    static String setFeatures(boolean heyGoogle, boolean androidAuto, boolean stageAuto) throws Exception {
+        return state(run(controlCommand(heyGoogle, androidAuto, stageAuto), 30));
+    }
+    private static String controlCommand(boolean heyGoogle, boolean androidAuto, boolean stageAuto) {
         String conf = "hey=" + (heyGoogle ? "1" : "0") + "\\nauto=" + (androidAuto ? "1" : "0") + "\\n";
         return "for d in " + DIR + " /data/adb/modules_update/coogle_companion; do "
                 + "if [ -f \"$d/features.sh\" ] && grep -q '^controlVersion=1$' \"$d/module.prop\" 2>/dev/null; then "
-                + (androidAuto ? "if [ -f \"$d/copy-auto.sh\" ]; then ( . \"$d/copy-auto.sh\"; prepare_android_auto \"$d\" 1 ); rc=$?; "
+                + (stageAuto ? "if [ -f \"$d/copy-auto.sh\" ]; then ( . \"$d/copy-auto.sh\"; prepare_android_auto \"$d\" 1 ); rc=$?; "
                         + "if [ \"$rc\" = 2 ]; then echo AUTO_NOT_INSTALLED; exit 0; elif [ \"$rc\" != 0 ]; then exit 1; fi; fi; " : "")
                 + "if ! printf '" + conf + "' | cmp -s - \"$d/features.conf\"; then "
                 + "printf '" + conf + "' > \"$d/features.conf.tmp\" && "
                 + "chmod 0600 \"$d/features.conf.tmp\" && mv -f \"$d/features.conf.tmp\" \"$d/features.conf\" || exit 1; "
-                + "[ \"$d\" = " + DIR + " ] && [ -f \"$d/status.sh\" ] && /system/bin/sh \"$d/status.sh\" >/dev/null 2>&1 || true; fi; fi; done; "
+                + "fi; fi; done; "
                 + statusCommand();
     }
     private static String statusCommand() {
-        return "d="+DIR+"; pending=0; if [ -f /data/adb/modules_update/coogle_companion/module.prop ]; then "
+        return "d="+DIR+"; config=features.conf; pending=0; if [ -f /data/adb/modules_update/coogle_companion/module.prop ]; then "
                 + "d=/data/adb/modules_update/coogle_companion; pending=1; fi; "
                 + "r=$(sed -n 's/^payloadRevision=//p' \"$d/module.prop\" 2>/dev/null); "
                 + "case \"$r\" in ''|*[!0-9]*) r=0;; esac; "
@@ -47,14 +57,17 @@ final class CompanionInstaller {
                 + "elif [ \"$pending\" = 1 ]; then echo PENDING; "
                 + "else b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null); [ -n \"$b\" ] || exit 1; "
                 + "a=$(cat \"$d/applied-boot-id\" 2>/dev/null); "
-                + "if [ \"$a\" = \"$b\" ]; then echo READY; else echo PENDING; fi; fi";
+                + "if [ \"$a\" != \"$b\" ]; then echo PENDING; "
+                + "elif ! cmp -s \"$d/features.conf\" \"$d/applied-features.conf\"; then "
+                + "if cmp -s \"$d/features.conf\" \"$d/boot-request.conf\"; then config=applied-features.conf; echo MISMATCH; else echo PENDING; fi; "
+                + "elif [ \"$r\" -lt " + BuildConfig.COMPANION_REVISION + " ]; then echo UPDATE_AVAILABLE; else echo READY; fi; fi";
     }
     private static String state(String output) throws java.io.IOException {
         output = output.trim();
         String state = output.substring(output.lastIndexOf('\n') + 1).trim();
         if ("AUTO_NOT_INSTALLED".equals(state))
             throw new UserException(R.string.err_android_auto_not_installed);
-        if (!java.util.Set.of("MISSING", "DISABLED", "PENDING", "READY", "UPDATE_REQUIRED").contains(state))
+        if (!java.util.Set.of("MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UPDATE_REQUIRED", "UPDATE_AVAILABLE").contains(state))
             throw new UserException(R.string.err_companion_status);
         return state;
     }
@@ -65,9 +78,9 @@ final class CompanionInstaller {
                 Files.copy(source, zip, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
             return state(run("ksud=/data/adb/ksu/bin/ksud; [ -x \"$ksud\" ] || ksud=/data/adb/ksud; "
-                    + "\"$ksud\" module install '" + zip.toString().replace("'", "'\\''") + "' && "
+                    + "\"$ksud\" module install '" + zip.toString().replace("'", "'\\''") + "' >/dev/null 2>&1 && "
                     + "rm -f " + DIR + "/applied-boot-id /data/adb/modules_update/coogle_companion/applied-boot-id && { "
-                    + controlCommand(heyGoogle, androidAuto) + "; }", 120));
+                    + controlCommand(heyGoogle, androidAuto, androidAuto) + "; }", 120));
         } finally {
             try { Files.deleteIfExists(zip); } catch (Exception ignored) {}
         }

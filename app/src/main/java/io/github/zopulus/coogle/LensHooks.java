@@ -6,11 +6,13 @@ import java.util.List;
 final class LensHooks {
     static void installForApp(HookInstaller hooks, ClassLoader loader, String apkPath, String dataDir) {
         if (!FeatureConfig.enabled(FeaturePolicy.LENS)) return;
-        try (AppDexTargets targets = new AppDexTargets(loader, apkPath, dataDir)) {
-            install(hooks, targets.resolve(FeaturePolicy.LENS));
-        } catch (Throwable failure) { hooks.error("LENS lookup failed; original behavior retained", failure); }
-    }
-    static void install(HookInstaller hooks, List<Method> targets) {
+        List<Method> targets;
+        try (AppDexTargets resolver = new AppDexTargets(loader, apkPath, dataDir)) {
+            targets = resolver.resolve(FeaturePolicy.LENS);
+        } catch (Throwable failure) {
+            hooks.error("LENS lookup failed; original behavior retained", failure);
+            return;
+        }
         if (targets.size() < 2) { hooks.info("LENS skip: eligibility targets not uniquely found"); return; }
         hooks.runAtomic("LENS incompatible targets; eligibility hooks removed", () -> {
             for (int i = 0; i < 2; i++) {

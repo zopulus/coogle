@@ -12,9 +12,6 @@ import java.lang.reflect.Array as ReflectArray
 internal object GmsRegionRestrictionHooker {
     private const val TAG = "GmsRegion"
     private const val CLASS_SYSTEM_CONFIG = "com.android.server.SystemConfig"
-    private const val CLASS_PACKAGE_MANAGER_SERVICE = "com.android.server.pm.PackageManagerService"
-    private const val CLASS_IPACKAGE_MANAGER_IMPL =
-        "com.android.server.pm.PackageManagerService\$IPackageManagerImpl"
     private const val METHOD_GET_SYSTEM_AVAILABLE_FEATURES = "getSystemAvailableFeatures"
     private const val METHOD_GET_AVAILABLE_FEATURES = "getAvailableFeatures"
 
@@ -61,7 +58,7 @@ internal object GmsRegionRestrictionHooker {
     }
 
     private fun hookPackageManager(classLoader: ClassLoader?): Int {
-        return listOf(CLASS_PACKAGE_MANAGER_SERVICE, CLASS_IPACKAGE_MANAGER_IMPL)
+        return AssistantFeatureHooks.SYSTEM_SERVER_PM_CLASSES
             .sumOf { className ->
                 val targetClass = findClass(className, classLoader) ?: return@sumOf 0
                 AssistantFeatureHooks.installSystemServerHasFeatureHooks(targetClass) +
@@ -78,21 +75,32 @@ internal object GmsRegionRestrictionHooker {
             .count { method ->
                 runCatching {
                     ModernHookBridge.hookInterceptor(method) { chain ->
-                        filterFeatureArray(chain.proceed())
+                        filterFeatures(chain.proceed())
                     }
                 }.isSuccess
             }
     }
 
-    private fun filterFeatureArray(value: Any?): Any? {
-        if (value !is kotlin.Array<*>) return value
-        if (value.none(::isBlockedFeature)) return value
-        val retained = value.filterNot(::isBlockedFeature)
-
-        val componentType = value.javaClass.componentType ?: return value
-        val copy = ReflectArray.newInstance(componentType, retained.size)
-        retained.forEachIndexed { index, feature -> ReflectArray.set(copy, index, feature) }
-        return copy
+    private fun filterFeatures(value: Any?): Any? {
+        if (value == null) return null
+        if (value is kotlin.Array<*>) {
+            if (value.none(::isBlockedFeature)) return value
+            val retained = value.filterNot(::isBlockedFeature)
+            val componentType = value.javaClass.componentType ?: return value
+            val copy = ReflectArray.newInstance(componentType, retained.size)
+            retained.forEachIndexed { index, feature -> ReflectArray.set(copy, index, feature) }
+            return copy
+        }
+        if (value.javaClass.name == "android.content.pm.ParceledListSlice") {
+            return runCatching {
+                val list = ModernReflect.findMethodExact(value.javaClass, "getList", emptyArray())
+                    .invoke(value) as? List<*> ?: return value
+                if (list.none(::isBlockedFeature)) return value
+                val retained = list.filterNot(::isBlockedFeature)
+                value.javaClass.getConstructor(List::class.java).newInstance(retained)
+            }.getOrDefault(value)
+        }
+        return value
     }
 
     private fun isBlockedFeature(value: Any?): Boolean =

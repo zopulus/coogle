@@ -16,7 +16,7 @@ internal object VisibleCircleGestureHooks {
     @Volatile private var listener: NativeCircleGestureListener? = null
     private var bound = false
 
-    fun isRegistered() = listener?.isRegistered == true
+    fun isRegistered() = FeatureConfig.enabled(FeaturePolicy.NAVIGATION) && listener?.isRegistered == true
 
     @Synchronized fun install(loader: ClassLoader, dispatch: () -> Boolean) {
         if (bound) return

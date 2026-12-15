@@ -21,36 +21,42 @@ final class GalleryPhotoHooks {
     static void install(HookInstaller hooks, ClassLoader loader) {
         if (!FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) return;
         hooks.runAtomic("Gallery photo Lens recommendations unavailable", () -> {
-            Class<?> features = HookInstaller.target(loader, CLASSES + "exb");
-            Method query = features.getDeclaredMethod("c", int.class, String.class, boolean.class);
+            Method query = featureQuery(loader);
+            boolean modern = query.getDeclaringClass().getName().equals(CLASSES + "r7e");
             if (query.getReturnType() != boolean.class) throw new NoSuchMethodException(query.toString());
 
             Class<?> inputs = HookInstaller.target(loader, PHOTO_PAGE + "viewmodel.inputarguments.PhotoInputArgumentsViewModel");
             Class<?> fragmentActivity = HookInstaller.target(loader, "androidx.fragment.app.FragmentActivity");
             Method readInputs = inputs.getDeclaredMethod("m", fragmentActivity, Intent.class, Bundle.class);
-            Class<?> wrapper = HookInstaller.target(loader, CLASSES + "spp");
+            Class<?> wrapper = HookInstaller.target(loader, CLASSES + (modern ? "v3u" : "spp"));
             Class<?> lifecycle = HookInstaller.target(loader, "androidx.lifecycle.Lifecycle");
-            Class<?> callback = HookInstaller.target(loader, CLASSES + "me00$a");
-            hooks.deoptimize(wrapper.getDeclaredMethod("Q", lifecycle, callback));
+            Class<?> callback = HookInstaller.target(loader, CLASSES + (modern ? "e960$a" : "me00$a"));
+            Method checkLens = wrapper.getDeclaredMethod("Q", lifecycle, callback);
             ThreadLocal<Boolean> readingPhotoInputs = new ThreadLocal<>();
             AtomicBoolean lensAppAvailable = new AtomicBoolean();
 
-            var buildFactories = HookInstaller.target(loader, CLASSES + "t9z").getDeclaredMethod("invoke");
-            var skipGoogleFactories = HookInstaller.target(loader, CLASSES + "g9z").getDeclaredMethod("invoke");
-            Class<?> passScan = HookInstaller.target(loader, PHOTO_PAGE
+            var buildFactories = HookInstaller.target(loader, CLASSES + (modern ? "as40" : "t9z")).getDeclaredMethod("invoke");
+            var skipGoogleFactories = HookInstaller.target(loader, CLASSES + (modern ? "nr40" : "g9z")).getDeclaredMethod("invoke");
+            Class<?> passScan = HookInstaller.target(loader, modern ? CLASSES + "ptp" : PHOTO_PAGE
                     + "viewmodel.funcRecommend.factory.GooglePassScanFuncFactory");
             ThreadLocal<boolean[]> buildingFactories = new ThreadLocal<>();
 
-            Class<?> observer = HookInstaller.target(loader, PHOTO_PAGE
+            Class<?> observer = HookInstaller.target(loader, modern ? CLASSES + "lz40" : PHOTO_PAGE
                     + "ui.section.intelliRecommend.PhotoIntelliFuncSection$subscribeLiveDataFromViewModel$1");
-            Class<?> result = HookInstaller.target(loader, CLASSES + "j3k");
+            Class<?> result = HookInstaller.target(loader, CLASSES + (modern ? "oqn" : "j3k"));
             var render = observer.getDeclaredMethod("invoke", result);
             Field status = result.getField("a");
             Field imageKey = result.getField("b");
             Field items = result.getField("c");
             var copy = result.getConstructor(status.getType(), String.class, List.class);
-            Class<?> translate = HookInstaller.target(loader, PHOTO_PAGE + "viewmodel.funcRecommend.FuncItem$o");
+            String itemClass = PHOTO_PAGE + "viewmodel.funcRecommend.FuncItem";
+            Class<?> translate = HookInstaller.target(loader, itemClass + "$o");
+            Class<?> lens = HookInstaller.target(loader, itemClass + "$g");
+            Field itemState = lens.getField("a");
+            Object supported = itemState.getType().getField("DETECTED_SUPPORTED").get(null);
+            Object end = status.getType().getField("END").get(null);
 
+            hooks.deoptimize(checkLens);
             hooks.install(query, chain -> {
                 Object key = chain.getArg(1);
                 if (LENS_FLAG.equals(key) && FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) return true;
@@ -97,20 +103,36 @@ final class GalleryPhotoHooks {
             });
             hooks.install(render, chain -> {
                 Object original = chain.getArg(0);
-                if (!FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS) || !lensAppAvailable.get() || original == null
+                if (!FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS) || original == null
                         || !(items.get(original) instanceof List<?> actions)) return chain.proceed();
 
-                // Translate can be returned in a photo's first batch, before the native Lens action.
+                // Only suppress the first batch provisionally. The final decision belongs to
+                // this image, even if another photo has since changed app availability.
+                Object phase = status.get(original);
+                boolean hideTranslate = phase != end && lensAppAvailable.get();
+                boolean hasTranslate = false;
                 for (Object action : actions) {
-                    if (!translate.isInstance(action)) continue;
-                    List<Object> updated = new ArrayList<>(actions.size() - 1);
-                    for (Object item : actions) if (!translate.isInstance(item)) updated.add(item);
-                    return chain.proceed(new Object[] {copy.newInstance(status.get(original), imageKey.get(original), updated)});
+                    if (translate.isInstance(action)) hasTranslate = true;
+                    if (lens.isInstance(action) && itemState.get(action) == supported) hideTranslate = true;
                 }
-                return chain.proceed();
+                if (!hideTranslate || !hasTranslate) return chain.proceed();
+                List<Object> updated = new ArrayList<>(actions.size() - 1);
+                for (Object action : actions) if (!translate.isInstance(action)) updated.add(action);
+                return chain.proceed(new Object[] {copy.newInstance(phase, imageKey.get(original), updated)});
             });
             hooks.info("Gallery photo Lens recommendations installed");
         });
+    }
+
+    private static Method featureQuery(ClassLoader loader) throws ReflectiveOperationException {
+        // Gallery 17.31.8 reuses older class names for unrelated types. Match the method too.
+        try {
+            return HookInstaller.target(loader, CLASSES + "r7e")
+                    .getDeclaredMethod("c", int.class, String.class, boolean.class);
+        } catch (ClassNotFoundException | NoSuchMethodException older) {
+            return HookInstaller.target(loader, CLASSES + "exb")
+                    .getDeclaredMethod("c", int.class, String.class, boolean.class);
+        }
     }
 
     private static final Intent LENS_INTENT = new Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE);

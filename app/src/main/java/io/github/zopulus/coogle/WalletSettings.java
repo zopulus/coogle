@@ -13,6 +13,7 @@ final class WalletSettings {
             gestureUndo = gesture.apply(enabled);
             committing = true;
             if (!save.commit(enabled)) throw new UserException(R.string.err_save_uncommitted);
+            if (!enabled) gesture.finishDisable();
         } catch (Exception failure) {
             if (committing) {
                 try { if (!save.commit(previous)) throw new UserException(R.string.err_wallet_restore_toggle_failed); }
@@ -26,6 +27,8 @@ final class WalletSettings {
                 try { undo.restore(); }
                 catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             }
+            if (failure.getSuppressed().length > 0)
+                throw new UserException(R.string.err_wallet_recovery, failure);
             throw failure;
         }
     }

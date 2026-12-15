@@ -13,7 +13,7 @@ final class GoogleAppFeatureHooks {
     private static final String CAMERA = "com.oplus.camera";
 
     static void install(HookInstaller hooks, ClassLoader loader, boolean lensProcess) {
-        if ((!lensProcess || (!cameraIntegrationEnabled() && !imageIntegrationEnabled()))
+        if ((!lensProcess || !cameraIntegrationEnabled())
                 && !FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return;
         hooks.runAtomic("Google App feature declarations unavailable", () -> {
             Class<?> pm = HookInstaller.target(loader, "android.app.ApplicationPackageManager");
@@ -28,7 +28,7 @@ final class GoogleAppFeatureHooks {
                     String name = (String) chain.getArg(0);
                     boolean enabled = name != null && switch (name) {
                         case CAMERA_INTEGRATION -> lensProcess && cameraIntegrationEnabled();
-                        case IMAGE_INTEGRATION -> lensProcess && imageIntegrationEnabled();
+                        case IMAGE_INTEGRATION -> lensProcess && FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
                         case GEMINI_POWER_MENU -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION);
                         default -> false;
                     };
@@ -74,10 +74,6 @@ final class GoogleAppFeatureHooks {
             }
             hooks.info("Gallery Lens native image integration declared");
         });
-    }
-
-    private static boolean imageIntegrationEnabled() {
-        return FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
     }
 
     private static boolean cameraIntegrationEnabled() {

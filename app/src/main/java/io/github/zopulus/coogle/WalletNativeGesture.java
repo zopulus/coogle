@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Process;
 import java.io.IOException;
-import java.util.Objects;
 
 /** Configures the platform's existing gesture; never dispatches Wallet or authenticates a user. */
 final class WalletNativeGesture {
@@ -35,36 +34,43 @@ final class WalletNativeGesture {
         if (!enabled && saved == null) return () -> {};
         State before = read(enabled);
         // Restore only if our choice is still selected; preserve a newer choice made in system settings.
-        State next = before;
-        State nextBackup = null;
-        if (enabled) { next = WALLET; nextBackup = saved == null ? before : saved; }
-        else if (WALLET.equals(before)) next = saved;
-        boolean changedBackup = !Objects.equals(saved, nextBackup);
+        State next = enabled ? WALLET : WALLET.equals(before) ? saved : before;
+        boolean createBackup = enabled && saved == null;
         boolean changedNative = !before.equals(next);
         boolean writeStarted = false;
         try {
-            // Persist a recovery copy before selection; remove it only after restoration succeeds.
-            if (changedBackup && nextBackup != null) saveBackup(nextBackup);
+            if (createBackup) saveBackup(before);
             if (changedNative) { writeStarted = true; write(next); }
-            if (changedBackup && nextBackup == null) saveBackup(null);
         } catch (Exception failure) {
             boolean restored = !writeStarted || RootShell.commandNotStarted(failure);
             if (!restored) {
                 try { write(before); restored = true; }
                 catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             }
-            // Retain the recovery backup if restoring the platform setting failed.
-            if (changedBackup && (restored || saved != null)) {
-                try { saveBackup(saved); }
+            if (createBackup && restored) {
+                try { saveBackup(null); }
                 catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             }
             throw failure;
         }
         return () -> {
-            if (changedBackup && saved != null) saveBackup(saved);
             if (changedNative) write(before);
-            if (changedBackup && saved == null) saveBackup(null);
+            if (createBackup) saveBackup(null);
         };
+    }
+
+    // Keep the original backup until both the native gesture and remote switch commit.
+    void finishDisable() throws IOException {
+        State saved = readBackup();
+        if (saved == null) return;
+        try { saveBackup(null); }
+        catch (IOException | RuntimeException failure) {
+            try { saveBackup(saved); }
+            catch (IOException | RuntimeException rollback) {
+                if (rollback != failure) failure.addSuppressed(rollback);
+            }
+            throw failure;
+        }
     }
 
     private State readBackup() {

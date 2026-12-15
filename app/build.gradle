@@ -6,21 +6,40 @@ plugins {
 def releaseVersion = new Properties()
 rootProject.file('version.properties').withInputStream { releaseVersion.load(it) }
 
+// Optional external signing file. Never fall back if a configured key is missing.
+def signingPath = providers.environmentVariable('COOGLE_SIGNING_PROPERTIES').orNull
+def signing = new Properties()
+if (signingPath) {
+    rootProject.file(signingPath).withInputStream { signing.load(it) }
+    ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].each { name ->
+        if (!signing.getProperty("signing." + name)) throw new GradleException("Missing signing." + name)
+    }
+}
+
 android {
     namespace 'io.github.zopulus.coogle'
     compileSdk { version = release(37) }
     buildToolsVersion '36.0.0'
     defaultConfig {
         applicationId 'io.github.zopulus.coogle'
+        buildConfigField 'int', 'COMPANION_REVISION', releaseVersion.getProperty('companionRevision')
         minSdk 35
         targetSdk 36
         versionCode releaseVersion.getProperty('versionCode').toInteger()
         versionName releaseVersion.getProperty('versionName')
         ndk { abiFilters 'arm64-v8a' }
     }
+    if (signingPath) {
+        signingConfigs.create('externalRelease') {
+            storeFile = rootProject.file(signing.getProperty('signing.storeFile'))
+            storePassword = signing.getProperty('signing.storePassword')
+            keyAlias = signing.getProperty('signing.keyAlias')
+            keyPassword = signing.getProperty('signing.keyPassword')
+        }
+    }
     buildTypes {
         release {
-            signingConfig signingConfigs.debug
+            signingConfig = signingPath ? signingConfigs.externalRelease : signingConfigs.debug
             minifyEnabled true
             shrinkResources true
             vcsInfo { include = false }

@@ -9,7 +9,7 @@ import java.util.List;
 
 /** Only the scanner destination changes; key dispatch and SpruceLauncher remain native. */
 final class ActionButtonLensBinding {
-    static final String CACHE_FEATURE = "action-button.lens-v4";
+    static final String CACHE_FEATURE = "action-button.lens-v5";
     static final String PACKAGE = "com.oplus.gesture";
     static final String SCANNER = "com.coloros.ocrscanner";
     static final String SCENE = "ocrscanner";
@@ -17,13 +17,15 @@ final class ActionButtonLensBinding {
     final Method label, launch, availability, shortPress;
     private final Method hintFactory, hint;
     private final Field context;
+    final boolean remoteLaunch;
 
     ActionButtonLensBinding(List<Method> targets) throws ReflectiveOperationException {
         if (!valid(targets)) throw new NoSuchMethodException("Action button Lens binding incompatible");
         label = targets.get(0); launch = targets.get(1); availability = targets.get(2);
         shortPress = targets.get(3); hintFactory = targets.get(4); hint = targets.get(5);
+        remoteLaunch = launch.getParameterCount() == 4;
         Field found = null;
-        for (Field field : launch.getDeclaringClass().getDeclaredFields()) {
+        for (Field field : shortPress.getDeclaringClass().getDeclaredFields()) {
             if (field.getType() != Context.class || Modifier.isStatic(field.getModifiers())) continue;
             if (found != null) throw new NoSuchFieldException("Ambiguous action button context");
             found = field;
@@ -41,17 +43,26 @@ final class ActionButtonLensBinding {
                 "com.oplus.gesture.actionbuttonkey.ActionButtonSettingsActivity")
                 && label.getReturnType() == String.class && label.getParameterCount() == 0
                 && launch.getReturnType() == void.class
-                && List.of(launch.getParameterTypes()).equals(List.of(Intent.class, String.class, String.class))
                 && !Modifier.isStatic(label.getModifiers()) && !Modifier.isStatic(launch.getModifiers())
                 && availability.getReturnType() == boolean.class && Modifier.isStatic(availability.getModifiers())
-                && List.of(availability.getParameterTypes()).equals(List.of(String.class, int.class, Context.class))
-                && shortPress.getDeclaringClass() == launch.getDeclaringClass() && !Modifier.isStatic(shortPress.getModifiers())
+                && validDispatch(launch, availability, shortPress)
+                && !Modifier.isStatic(shortPress.getModifiers())
                 && shortPress.getReturnType() == void.class
                 && List.of(shortPress.getParameterTypes()).equals(List.of(Intent.class, String.class))
                 && Modifier.isStatic(factory.getModifiers()) && factory.getReturnType() == hint.getDeclaringClass()
                 && List.of(factory.getParameterTypes()).equals(List.of(Context.class))
                 && !Modifier.isStatic(hint.getModifiers()) && hint.getReturnType() == void.class
                 && List.of(hint.getParameterTypes()).equals(List.of(int.class, String.class, String.class, Object.class, String.class, boolean.class));
+    }
+
+    private static boolean validDispatch(Method launch, Method availability, Method shortPress) {
+        var params = List.of(launch.getParameterTypes());
+        var check = List.of(availability.getParameterTypes());
+        if (params.equals(List.of(Context.class, Intent.class, int.class, boolean.class)))
+            return check.equals(List.of(Context.class, int.class, String.class));
+        return shortPress.getDeclaringClass() == launch.getDeclaringClass()
+                && params.equals(List.of(Intent.class, String.class, String.class))
+                && check.equals(List.of(String.class, int.class, Context.class));
     }
 
     Context context(Object owner) throws IllegalAccessException { return (Context) context.get(owner); }
@@ -67,7 +78,8 @@ final class ActionButtonLensBinding {
                 && "com.oplus.scanner.ui.keymagic.KeyMagicService".equals(intent.getComponent().getClassName());
     }
 
-    static boolean matches(String scene, String owner, String action) {
-        return SCENE.equals(scene) && SCANNER.equals(owner) && ACTION.equals(action);
+    static boolean matchesRemote(Intent intent) {
+        return SCANNER.equals(intent.getPackage()) && ACTION.equals(intent.getAction())
+                && intent.getBooleanExtra("android_action_key_launch_type", false);
     }
 }

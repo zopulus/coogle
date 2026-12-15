@@ -6,10 +6,15 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 
 def build():
-    version = dict(line.split('=', 1) for line in (ROOT.parent / 'version.properties').read_text(encoding='utf-8').splitlines())
+    version = dict(
+        line.strip().split('=', 1)
+        for line in (ROOT.parent / 'version.properties').read_text(encoding='utf-8').splitlines()
+        if '=' in line and not line.lstrip().startswith('#')
+    )
+    exe = '.exe' if os.name == 'nt' else ''
     sdk = Path(os.environ['ANDROID_HOME'])
     tools = sdk / 'build-tools/36.0.0'
-    java = Path(os.environ['JAVA_HOME']) / 'bin/java.exe'
+    java = Path(os.environ['JAVA_HOME']) / f'bin/java{exe}'
     scratch = ROOT.parent / 'build/contextual-overlay'
     scratch.mkdir(parents=True, exist_ok=True)
     source = ROOT / 'contextual-overlay'
@@ -17,9 +22,9 @@ def build():
     unsigned = scratch / 'unsigned.apk'
     output = ROOT / 'module/system/product/overlay/CoogleContextualSearch/CoogleContextualSearch.apk'
     output.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(tools/'aapt2.exe'), 'compile', '--dir', str(source/'res'),
+    subprocess.run([str(tools / f'aapt2{exe}'), 'compile', '--dir', str(source / 'res'),
                     '-o', str(compiled)], check=True)
-    subprocess.run([str(tools/'aapt2.exe'), 'link', '-o', str(unsigned),
+    subprocess.run([str(tools / f'aapt2{exe}'), 'link', '-o', str(unsigned),
                     '-I', str(sdk/'platforms/android-37.0/android.jar'),
                     '--manifest', str(source/'AndroidManifest.xml'),
                     '--version-code', version['versionCode'],

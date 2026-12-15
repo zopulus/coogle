@@ -4,19 +4,23 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.concurrent.Executor;
 import android.os.Handler;
 import android.os.Looper;
 
 /** One process listener; activities are never retained by the framework service. */
 final class SettingsConnection {
+    private record PendingScopeResult(XposedService source, String feature, Integer errorRes) {}
+
     private static WeakReference<MainActivity> activity = new WeakReference<>(null);
     private static XposedService service;
     private static boolean registered;
-    private static final ScopeRequests scopes = new ScopeRequests();
+    private static boolean scopeInFlight;
+    private static PendingScopeResult pendingResult;
     private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final ScopeRequests scopes = new ScopeRequests(main);
 
     static synchronized void connect(MainActivity value) {
-        activity = new WeakReference<>(value);
         if (!registered) {
             registered = true;
             XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
@@ -24,18 +28,29 @@ final class SettingsConnection {
                 @Override public void onServiceDied(XposedService value) { disconnected(value); }
             });
         }
+        // registerListener may synchronously deliver the current service.
+        activity = new WeakReference<>(value);
         value.onFrameworkChanged(service);
-        value.onScopePending(scopes.pending());
+        value.onScopePending(scopeInFlight);
+        if (pendingResult != null && pendingResult.source() == service) {
+            PendingScopeResult result = pendingResult;
+            pendingResult = null;
+            value.onScopeResult(result.feature(), result.errorRes());
+        }
     }
 
     private static synchronized void update(XposedService value) {
-        if (service != value) scopes.cancel();
+        if (service != value) {
+            scopes.cancel();
+            scopeInFlight = false;
+            pendingResult = null;
+        }
         service = value;
         MainActivity target = activity.get();
         if (target != null) main.post(() -> {
             synchronized (SettingsConnection.class) {
                 if (service != value || activity.get() != target || target.isDestroyed()) return;
-                target.onScopePending(scopes.pending());
+                target.onScopePending(scopeInFlight);
                 target.onFrameworkChanged(value);
             }
         });
@@ -45,26 +60,22 @@ final class SettingsConnection {
         if (service == value) update(null);
     }
 
-    static synchronized void requestScopes(String feature) {
+    static synchronized void requestScopes(String feature, List<String> packages, Executor worker) {
         XposedService current = service;
-        if (current == null) return;
-        scopes.ensure(current, FeatureScopes.required(feature), errorRes -> scopeResult(current, feature, errorRes));
+        if (current == null || packages.isEmpty() || scopeInFlight) return;
+        pendingResult = null;
+        // Remain busy through delivery, including the gap between two Activities.
+        scopeInFlight = true;
+        scopes.ensure(current, packages, worker, errorRes -> scopeResult(current, feature, errorRes));
         MainActivity target = activity.get();
-        if (target != null) target.onScopePending(scopes.pending());
+        if (target != null) target.onScopePending(scopeInFlight);
     }
 
-    static synchronized void requestPackageScopes(List<String> packages) {
-        XposedService current = service;
-        if (current == null || packages == null || packages.isEmpty()) return;
-        scopes.ensure(current, packages, errorRes -> scopeResult(current, null, errorRes));
-        MainActivity target = activity.get();
-        if (target != null) target.onScopePending(scopes.pending());
-    }
+    static synchronized XposedService currentService() { return service; }
 
-    static synchronized java.util.Set<String> grantedScopes() {
-        if (service == null) return null;
+    static java.util.Set<String> grantedScopes(XposedService source) {
         try {
-            return java.util.Set.copyOf(service.getScope());
+            return java.util.Set.copyOf(source.getScope());
         } catch (RuntimeException failure) {
             return null;
         }
@@ -74,8 +85,13 @@ final class SettingsConnection {
         // Never acquire the connection lock from a Binder callback holding the request lock.
         main.post(() -> {
             synchronized (SettingsConnection.class) {
+                if (service != source) return;
+                scopeInFlight = false;
                 MainActivity target = activity.get();
-                if (service != source || target == null || target.isDestroyed()) return;
+                if (target == null || target.isDestroyed()) {
+                    pendingResult = new PendingScopeResult(source, feature, errorRes);
+                    return;
+                }
                 target.onScopePending(false);
                 target.onScopeResult(feature, errorRes);
             }
@@ -85,9 +101,10 @@ final class SettingsConnection {
     static synchronized void detach(MainActivity value) {
         if (activity.get() == value) activity.clear();
     }
-    static synchronized List<String> currentScope() throws java.io.IOException {
-        if (service == null) throw new UserException(R.string.err_lsposed_not_connected);
-        return service.getScope();
+    static List<String> currentScope() throws java.io.IOException {
+        XposedService current = currentService();
+        if (current == null) throw new UserException(R.string.err_lsposed_not_connected);
+        return current.getScope();
     }
     private SettingsConnection() { }
 }

@@ -7,20 +7,20 @@ prepare_android_auto() {
     require_installed=${2:-0}
     [ -n "$target_root" ] || return 1
 
-    apks=$(cmd package path "$AUTO_PACKAGE" 2>/dev/null) || {
-        [ "$require_installed" = 1 ] && return 1 || return 0
-    }
-    pkg_dump=''
+    apks=$(cmd package path "$AUTO_PACKAGE" 2>/dev/null) || apks=''
+    if [ -z "$apks" ]; then
+        # Confirm absence separately before treating a failed query as an uninstall.
+        packages=$(cmd package list packages "$AUTO_PACKAGE" 2>/dev/null) || return 1
+        [ -z "$packages" ] || return 1
+    fi
     ver_name=''
     if [ -n "$apks" ]; then
-        pkg_dump=$(dumpsys -t 10 package "$AUTO_PACKAGE" 2>/dev/null)
-        ver_name=$(printf '%s\n' "$pkg_dump" | sed -n 's/^[[:space:]]*versionName=//p' | head -n 1)
+        active_dump=$(dumpsys -t 10 package "$AUTO_PACKAGE" 2>/dev/null) || return 1
+        active_dump=$(printf '%s\n' "$active_dump" | sed '/^[[:space:]]*Hidden system packages:/,$d')
+        ver_name=$(printf '%s\n' "$active_dump" | sed -n 's/^[[:space:]]*versionName=//p' | head -n 1)
+        [ -n "$ver_name" ] || return 1
     fi
-    is_full_auto=1
-    case "$ver_name" in
-        ''|*-stub*) is_full_auto=0 ;;
-    esac
-    if [ -z "$apks" ] || [ "$is_full_auto" = 0 ]; then
+    case "$ver_name" in ''|*-stub*)
         if [ "$require_installed" = 1 ]; then
             echo AUTO_NOT_INSTALLED
             return 2
@@ -30,18 +30,28 @@ prepare_android_auto() {
             "$target_root/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
             "$target_root/optional/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
             "$target_root/system/etc/sysconfig/coogle-auto.xml" \
-            "$target_root/optional/system/etc/sysconfig/coogle-auto.xml"
-        return 0
-    fi
+            "$target_root/optional/system/etc/sysconfig/coogle-auto.xml" \
+            "$target_root/auto-staged-info"
+        return 0 ;;
+    esac
 
-    if { [ "$target_root" = "/data/adb/modules/coogle_companion" ] ||
-         [ "$target_root" = "/data/adb/modules_update/coogle_companion" ]; } &&
-       [ -d "$target_root/system/priv-app/AndroidAuto" ] &&
-       [ -s "$target_root/system/etc/permissions/privapp-permissions-coogle-auto.xml" ]; then
+    . "$target_root/features.sh" || return 1
+    manifest="$target_root/auto-staged-info"
+    # Never replace a live mount. A damaged active copy needs a reinstall.
+    if [ "$target_root" = "/data/adb/modules/coogle_companion" ] &&
+       [ -d "$target_root/system/priv-app/AndroidAuto" ]; then
+        has_auto_payload "$target_root" "$manifest"
+        return $?
+    fi
+    staged_sig=$(printf 'version:%s\n%s\nend' "$ver_name" "$apks")
+    if [ "$(cat "$manifest" 2>/dev/null)" = "$staged_sig" ] &&
+       { has_auto_payload "$target_root" "$manifest" ||
+         has_auto_payload "$target_root/optional" "$manifest"; }; then
         return 0
     fi
     dest_base="$target_root/optional"
-    other_base="$target_root"
+    # An update waiting for reboot can already have an active tree. Keep one copy.
+    if [ -d "$target_root/system/priv-app/AndroidAuto" ]; then dest_base="$target_root"; fi
 
     stage="$target_root/.auto-stage"
     rm -rf "$stage" && mkdir -p "$stage/AndroidAuto" "$stage/permissions" "$stage/sysconfig" || return 1
@@ -55,7 +65,11 @@ prepare_android_auto() {
         esac
         [ -s "$apk" ] || { rm -rf "$stage"; return 1; }
         base_name=${apk##*/}
-        [ "$base_name" = "base.apk" ] && has_base=1
+        case "$base_name" in
+            split_*.apk) ;;
+            *.apk) has_base=1 ;;
+            *) rm -rf "$stage"; return 1 ;;
+        esac
         cp -f "$apk" "$stage/AndroidAuto/$base_name" && chmod 0644 "$stage/AndroidAuto/$base_name" || {
             rm -rf "$stage"
             return 1
@@ -63,12 +77,9 @@ prepare_android_auto() {
     done <<EOF
 $apks
 EOF
-    if [ "$has_base" != 1 ]; then
-        first_apk=$(find "$stage/AndroidAuto" -maxdepth 1 -type f -name '*.apk' | head -n 1)
-        [ -n "$first_apk" ] || { rm -rf "$stage"; return 1; }
-    fi
+    [ "$has_base" = 1 ] || { rm -rf "$stage"; return 1; }
 
-    requested_perms=$(printf '%s\n' "$pkg_dump" | sed -n '/^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/p' |
+    requested_perms=$(printf '%s\n' "$active_dump" | sed -n '/^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/p' |
         sed -e '1d' -e '$d' -e 's/:.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' |
         grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' || true)
 
@@ -139,20 +150,30 @@ EOF
     chmod 0755 "$stage/AndroidAuto" "$stage/permissions" "$stage/sysconfig" &&
         chmod 0644 "$perm_file" "$sysconfig_file" || { rm -rf "$stage"; return 1; }
 
-    rm -rf "$other_base/system/priv-app/AndroidAuto" \
-        "$other_base/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
-        "$other_base/system/etc/sysconfig/coogle-auto.xml"
+    printf '%s\n' "$staged_sig" > "$stage/info" &&
+        chmod 0600 "$stage/info" &&
+        has_apk_set "$stage/AndroidAuto" "$stage/info" || { rm -rf "$stage"; return 1; }
 
+    # Publish the manifest last. Retain parked files until all moves succeed.
+    local app="$dest_base/system/priv-app/AndroidAuto"
+    local perm="$dest_base/system/etc/permissions/privapp-permissions-coogle-auto.xml"
+    local sys="$dest_base/system/etc/sysconfig/coogle-auto.xml"
     mkdir -p "$dest_base/system/priv-app" "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" &&
         chmod 0755 "$dest_base/system" "$dest_base/system/priv-app" "$dest_base/system/etc" \
-            "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" &&
-        rm -rf "$dest_base/system/priv-app/AndroidAuto" &&
-        mv -f "$stage/AndroidAuto" "$dest_base/system/priv-app/AndroidAuto" &&
-        mv -f "$perm_file" "$dest_base/system/etc/permissions/privapp-permissions-coogle-auto.xml" &&
-        mv -f "$sysconfig_file" "$dest_base/system/etc/sysconfig/coogle-auto.xml" || {
+            "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" || return 1
+    if { [ ! -e "$app" ] || mv "$app" "$stage/old-app"; } &&
+       { [ ! -e "$perm" ] || mv "$perm" "$stage/old-perm"; } &&
+       { [ ! -e "$sys" ] || mv "$sys" "$stage/old-sys"; } &&
+       mv "$stage/AndroidAuto" "$app" && mv "$perm_file" "$perm" && mv "$sysconfig_file" "$sys" &&
+       [ ! -d "$manifest" ] && mv -f "$stage/info" "$manifest"; then
         rm -rf "$stage"
-        return 1
-    }
-    rm -rf "$stage"
-    return 0
+        return 0
+    fi
+    [ -e "$stage/AndroidAuto" ] || mv "$app" "$stage/AndroidAuto"
+    [ -e "$perm_file" ] || mv "$perm" "$perm_file"
+    [ -e "$sysconfig_file" ] || mv "$sys" "$sysconfig_file"
+    [ ! -e "$stage/old-app" ] || mv "$stage/old-app" "$app"
+    [ ! -e "$stage/old-perm" ] || mv "$stage/old-perm" "$perm"
+    [ ! -e "$stage/old-sys" ] || mv "$stage/old-sys" "$sys"
+    return 1
 }

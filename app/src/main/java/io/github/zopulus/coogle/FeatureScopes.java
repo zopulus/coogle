@@ -26,6 +26,13 @@ public final class FeatureScopes {
         };
     }
 
+    /** Reload the affected packages only. Quick entries are installed at System UI startup. */
+    public static List<String> reloadTargets(String feature) {
+        if (FeaturePolicy.requiresReboot(feature) || FeaturePolicy.requiresCompanion(feature)) return List.of();
+        if (FeaturePolicy.WALLET.equals(feature)) return List.of("com.google.android.apps.walletnfcrel");
+        return required(feature);
+    }
+
     public static List<String> missing(String feature, Collection<String> granted) {
         if (granted == null) return List.of();
         List<String> req = required(feature);

@@ -1,6 +1,7 @@
 package io.github.zopulus.coogle;
 
 import android.content.Context;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import static io.github.zopulus.coogle.HookInstaller.target;
@@ -11,8 +12,20 @@ final class SearchBarHooks {
         if (!FeatureConfig.enabled(FeaturePolicy.SEARCH_BAR)) return;
         hooks.runAtomic("Google search bar unavailable; partial hooks removed", () -> {
             Class<?> feature;
-            try { feature=target(loader,"com.android.common.config.FeatureOption"); }
-            catch (ClassNotFoundException renamed) {
+            Method query, breeno, search, init;
+            Field export;
+            try {
+                feature = target(loader, "com.android.common.config.FeatureOption");
+                query = booleanMethod(feature, "getHasQsbAtBottomFeature");
+                breeno = booleanMethod(feature, "getSIsSupportBreenoEntry");
+                search = booleanMethod(feature, "getSIsSupportSearchEntry");
+                init = feature.getDeclaredMethod("initFeature", Context.class);
+                export = feature.getDeclaredField("isExp");
+                export.setAccessible(true);
+                if (export.getType() != boolean.class || !Modifier.isStatic(export.getModifiers())) {
+                    throw new NoSuchFieldException("Launcher export feature signature changed");
+                }
+            } catch (ReflectiveOperationException renamed) {
                 SearchBarBinding binding = targets.resolveSearchBar();
                 if (binding == null) {
                     hooks.info("SEARCH_BAR skip: launcher features not uniquely found");
@@ -21,15 +34,7 @@ final class SearchBarHooks {
                 installRenamed(hooks, binding);
                 return;
             }
-            Method query=booleanMethod(feature,"getHasQsbAtBottomFeature");
-            Method breeno=booleanMethod(feature,"getSIsSupportBreenoEntry");
-            Method search=booleanMethod(feature,"getSIsSupportSearchEntry");
-            Method init=feature.getDeclaredMethod("initFeature",Context.class);
-            var export=feature.getDeclaredField("isExp"); export.setAccessible(true);
-            if (export.getType()!=boolean.class || !Modifier.isStatic(export.getModifiers())) {
-                throw new NoSuchFieldException("Launcher export feature signature changed");
-            }
-            hooks.install(query,chain -> FeatureConfig.enabled(FeaturePolicy.SEARCH_BAR) ? true : chain.proceed());
+            hooks.install(query, chain -> FeatureConfig.enabled(FeaturePolicy.SEARCH_BAR) ? true : chain.proceed());
             // QSB needs the export bottom-search implementation, but the independent
             // page-indicator button must retain its native Breeno action and settings.
             hooks.install(breeno,chain ->

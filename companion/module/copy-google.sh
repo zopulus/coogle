@@ -16,3 +16,7 @@ while IFS= read -r line; do
 done <<EOF
 $apks
 EOF
+printf '%s\nend\n' "$apks" > "$MODPATH/google-staged-info.tmp" &&
+    chmod 0600 "$MODPATH/google-staged-info.tmp" &&
+    mv -f "$MODPATH/google-staged-info.tmp" "$MODPATH/google-staged-info" ||
+    abort "Cannot save Google APK list"

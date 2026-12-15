@@ -1,5 +1,6 @@
 package io.github.zopulus.coogle;
 
+import android.content.pm.ApplicationInfo;
 import io.github.zopulus.coogle.migration.MigrationEntry;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
@@ -29,50 +30,45 @@ public final class CoogleModule extends XposedModule {
     @Override public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         String packageName = param.getPackageName();
         if (!SystemCompatibility.isColorOs17() || isIgnoredSubprocess(processName)) return;
-        if ("com.google.android.apps.walletnfcrel".equals(packageName)) {
-            if (FeatureConfig.enabled(FeaturePolicy.WALLET)) {
-                MigrationEntry.hookWalletPreview(param.getClassLoader(), param.getApplicationInfo().sourceDir,
-                        param.getApplicationInfo().dataDir);
+        ApplicationInfo appInfo = param.getApplicationInfo();
+        ClassLoader loader = param.getClassLoader();
+        switch (packageName) {
+            case "com.google.android.apps.walletnfcrel" -> {
+                if (FeatureConfig.enabled(FeaturePolicy.WALLET))
+                    MigrationEntry.hookWalletPreview(loader, appInfo.sourceDir, appInfo.dataDir);
             }
-            return;
-        }
-        if ("com.android.launcher".equals(packageName)) {
-            try (var targets = new AppDexTargets(param.getClassLoader(), param.getApplicationInfo().sourceDir,
-                    param.getApplicationInfo().dataDir)) {
-                SearchBarHooks.install(hooks, param.getClassLoader(), targets);
-                MigrationEntry.hookPackage(packageName, param.getClassLoader());
-                NavigationHooks.install(hooks, param.getClassLoader(), targets);
-            }
-            return;
-        }
-        if ("com.oplus.gesture".equals(packageName)) ActionButtonLensHooks.install(hooks, param.getClassLoader(),
-                param.getApplicationInfo().sourceDir, param.getApplicationInfo().dataDir);
-        if ("com.oplus.camera".equals(packageName)) CameraLensHooks.install(hooks, param.getClassLoader(),
-                param.getApplicationInfo().sourceDir, param.getApplicationInfo().dataDir);
-        if (GoogleAppFeatureHooks.GALLERY.equals(packageName)) {
-            GoogleAppFeatureHooks.installGallery(hooks, param.getClassLoader());
-            GalleryPhotoHooks.install(hooks, param.getClassLoader());
-        }
-        if (FeatureScopes.WIRELESS_SETTINGS.equals(packageName)) {
-            WirelessSettingsHooks.install(hooks, param.getClassLoader(),
-                    param.getApplicationInfo().sourceDir, param.getApplicationInfo().dataDir);
-            return;
-        }
-        if ("com.android.settings".equals(packageName)) SettingsHooks.installGoogleSettingsEntry(hooks, param.getClassLoader());
-        if ("com.android.systemui".equals(packageName) || "com.android.settings".equals(packageName)
-                || "com.oplus.wallpapers".equals(packageName)
-                || "com.google.android.googlequicksearchbox".equals(packageName)) {
-            MigrationEntry.hookPackage(packageName, param.getClassLoader());
-            if ("com.google.android.googlequicksearchbox".equals(packageName)) {
-                boolean lensProcess = isLensProcess(processName);
-                GoogleAppFeatureHooks.install(hooks, param.getClassLoader(), lensProcess);
-                if (lensProcess) {
-                    LensHooks.installForApp(hooks, param.getClassLoader(), param.getApplicationInfo().sourceDir,
-                            param.getApplicationInfo().dataDir);
+            case "com.android.launcher" -> {
+                try (var targets = new AppDexTargets(loader, appInfo.sourceDir, cacheDataDir(appInfo))) {
+                    SearchBarHooks.install(hooks, loader, targets);
+                    MigrationEntry.hookPackage(packageName, loader);
+                    NavigationHooks.install(hooks, loader, targets);
                 }
             }
-            if ("com.android.settings".equals(packageName) && FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) SettingsHooks.installSettingsNavigationSupport(hooks, param.getClassLoader());
+            case "com.oplus.gesture" -> ActionButtonLensHooks.install(hooks, loader, appInfo.sourceDir, cacheDataDir(appInfo));
+            case "com.oplus.camera" -> CameraLensHooks.install(hooks, loader, appInfo.sourceDir, cacheDataDir(appInfo));
+            case GoogleAppFeatureHooks.GALLERY -> {
+                GoogleAppFeatureHooks.installGallery(hooks, loader);
+                GalleryPhotoHooks.install(hooks, loader);
+            }
+            case FeatureScopes.WIRELESS_SETTINGS -> WirelessSettingsHooks.install(hooks, loader, appInfo.sourceDir, cacheDataDir(appInfo));
+            case "com.android.settings" -> {
+                SettingsHooks.installGoogleSettingsEntry(hooks, loader);
+                MigrationEntry.hookPackage(packageName, loader);
+                if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) SettingsHooks.installSettingsNavigationSupport(hooks, loader);
+            }
+            case "com.android.systemui", "com.oplus.wallpapers" -> MigrationEntry.hookPackage(packageName, loader);
+            case "com.google.android.googlequicksearchbox" -> {
+                MigrationEntry.hookPackage(packageName, loader);
+                boolean lensProcess = isLensProcess(processName);
+                GoogleAppFeatureHooks.install(hooks, loader, lensProcess);
+                if (lensProcess) LensHooks.installForApp(hooks, loader, appInfo.sourceDir, cacheDataDir(appInfo));
+            }
         }
+    }
+
+    private static String cacheDataDir(ApplicationInfo info) {
+        return info.deviceProtectedDataDir != null && !info.deviceProtectedDataDir.isEmpty()
+                ? info.deviceProtectedDataDir : info.dataDir;
     }
 
     private static boolean isIgnoredSubprocess(String processName) {
