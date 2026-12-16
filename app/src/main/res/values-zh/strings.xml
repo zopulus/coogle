@@ -86,7 +86,6 @@
     <string name="pref_gallery_lens_title">相机相册智能镜头</string>
     <string name="pref_gallery_lens_summary">启用相机和相册的智能镜头</string>
 
-    <string name="saving_ellipsis">正在保存…</string>
     <string name="loading_installing_companion">正在安装附属模块…</string>
     <string name="loading_restarting_scopes">正在重启作用域…</string>
     <string name="a11y_state_saving">正在保存</string>
@@ -140,7 +139,10 @@
     <string name="err_root_authorization">请在 KernelSU 中授予 Root 权限后重试。</string>
     <string name="err_root_unavailable">未检测到可用的 Root 环境，请检查 KernelSU 是否正常运行。</string>
     <string name="err_root_timeout">操作超时，请重试。</string>
-    <string name="err_root_execution">操作执行失败，请检查系统支持情况。</string>
+    <string name="err_android_auto_query">无法读取 Android Auto 的安装信息，请确认应用已完成安装或更新后重试。</string>
+    <string name="err_android_auto_stage">无法复制或校验 Android Auto 文件，请检查剩余存储空间，必要时重新安装附属模块。</string>
+    <string name="err_android_auto_update">请更新附属模块并重启设备，再开启 Android Auto。</string>
+    <string name="err_companion_write">无法写入附属模块配置，请检查剩余存储空间和模块目录的写入权限。</string>
 
     <string name="err_scope_request_incomplete">作用域请求未完成，请在 LSPosed 中手动勾选对应应用后重试。</string>
     <string name="err_scope_request_failed">无法请求作用域，请检查 LSPosed 连接并手动勾选对应应用。</string>
@@ -220,4 +222,5 @@
     <string name="detector_software">当前使用软件语音检测</string>
     <string name="detector_inactive">当前未检测到活动的语音唤醒会话</string>
     <string name="detector_unknown">暂时无法读取语音检测状态</string>
+    <string name="err_companion_recovery">设置未能完全恢复，请重新打开 Coogle 并核对附属模块开关。</string>
 </resources>

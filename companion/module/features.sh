@@ -28,15 +28,52 @@ select_payload() {
     mkdir -p "${target%/*}" && mv "$source" "$target" || return 1
     changed=1
 }
+# Keep package dumps off argv. Android sh uses an external printf.
+# Consume the full stream so pipefail can detect a failed package query.
+read_auto_package() {
+    auto_ver='' auto_flags='' auto_pflags=''
+    auto_info=$(set -o pipefail
+        dumpsys -t 10 package com.google.android.projection.gearhead 2>/dev/null |
+            sed -n '
+                /^[[:space:]]*Hidden system packages:/,$d
+                /^[[:space:]]*versionName=/p
+                /^[[:space:]]*flags=\[/p
+                /^[[:space:]]*privateFlags=\[/p
+                /^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/p
+            '
+    ) || return 1
+    while read -r field; do
+        case "$field" in
+            versionName=*) auto_ver=${field#versionName=} ;;
+            flags=\[*) auto_flags=$field ;;
+            privateFlags=\[*) auto_pflags=$field ;;
+        esac
+    done <<EOF
+$auto_info
+EOF
+    [ -n "$auto_ver" ]
+}
+# Record source sizes once. Boots only need stat, not a full read of each APK.
+apk_manifest() {
+    local line path bytes
+    while IFS= read -r line; do
+        case "$line" in package:/*.apk) path=${line#package:} ;; *) return 1 ;; esac
+        bytes=$(stat -c %s "$path") && [ "$bytes" -gt 0 ] || return 1
+        printf 'size:%s:%s\n' "$bytes" "$path"
+    done
+    echo end
+}
 # The final record distinguishes a complete package list from a truncated one.
 has_apk_set() {
-    local dir="$1" manifest="$2" line name file base=0 count=0 ended=0 seen='|'
+    local dir="$1" manifest="$2" line name file bytes base=0 count=0 ended=0 seen='|'
     [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$manifest" ] && [ -s "$manifest" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
         [ "$ended" = 0 ] || return 1
         case "$line" in
             version:?*) [ "$count" = 0 ] || return 1; continue ;;
-            package:/*.apk) name=${line##*/} ;;
+            size:*:/*.apk)
+                bytes=${line#size:}; bytes=${bytes%%:*}
+                name=${line##*/} ;;
             end) ended=1; continue ;;
             *) return 1 ;;
         esac
@@ -45,6 +82,7 @@ has_apk_set() {
         seen="$seen$name|"
         file="$dir/$name"
         [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || return 1
+        [ "$(stat -c %s "$file")" = "$bytes" ] || return 1
         case "$name" in split_*.apk) ;; *) base=$((base+1)) ;; esac
         count=$((count+1))
     done < "$manifest"

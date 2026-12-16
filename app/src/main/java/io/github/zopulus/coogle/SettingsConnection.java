@@ -10,7 +10,7 @@ import android.os.Looper;
 
 /** One process listener; activities are never retained by the framework service. */
 final class SettingsConnection {
-    private record PendingScopeResult(XposedService source, String feature, Integer errorRes) {}
+    private record PendingScopeResult(XposedService source, String feature, ScopeRequests.Result result) {}
 
     private static WeakReference<MainActivity> activity = new WeakReference<>(null);
     private static XposedService service;
@@ -35,7 +35,7 @@ final class SettingsConnection {
         if (pendingResult != null && pendingResult.source() == service) {
             PendingScopeResult result = pendingResult;
             pendingResult = null;
-            value.onScopeResult(result.feature(), result.errorRes());
+            value.onScopeResult(result.feature(), result.result().error(), result.result().granted());
         }
     }
 
@@ -66,7 +66,7 @@ final class SettingsConnection {
         pendingResult = null;
         // Remain busy through delivery, including the gap between two Activities.
         scopeInFlight = true;
-        scopes.ensure(current, packages, worker, errorRes -> scopeResult(current, feature, errorRes));
+        scopes.ensure(current, packages, worker, result -> scopeResult(current, feature, result));
         MainActivity target = activity.get();
         if (target != null) target.onScopePending(scopeInFlight);
     }
@@ -81,7 +81,7 @@ final class SettingsConnection {
         }
     }
 
-    private static void scopeResult(XposedService source, String feature, Integer errorRes) {
+    private static void scopeResult(XposedService source, String feature, ScopeRequests.Result result) {
         // Never acquire the connection lock from a Binder callback holding the request lock.
         main.post(() -> {
             synchronized (SettingsConnection.class) {
@@ -89,11 +89,11 @@ final class SettingsConnection {
                 scopeInFlight = false;
                 MainActivity target = activity.get();
                 if (target == null || target.isDestroyed()) {
-                    pendingResult = new PendingScopeResult(source, feature, errorRes);
+                    pendingResult = new PendingScopeResult(source, feature, result);
                     return;
                 }
                 target.onScopePending(false);
-                target.onScopeResult(feature, errorRes);
+                target.onScopeResult(feature, result.error(), result.granted());
             }
         });
     }

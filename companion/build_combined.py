@@ -41,7 +41,6 @@ for script in features.sh native-translate.sh copy-google.sh copy-auto.sh mount-
     set_perm "$MODPATH/$script" 0 0 0644
 done
 /system/bin/sh "$MODPATH/prepare-audio.sh"
-. "$MODPATH/features.sh"
 load_features /dev/null
 if grep -q '^controlVersion=1$' /data/adb/modules/coogle_companion/module.prop 2>/dev/null; then
     load_features /data/adb/modules/coogle_companion/features.conf

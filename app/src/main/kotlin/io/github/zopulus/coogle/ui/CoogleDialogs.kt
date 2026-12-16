@@ -44,7 +44,7 @@ private data class DialogTexts(
 )
 
 @Composable
-private fun resolveDialogTexts(state: CoogleState, saving: Boolean): DialogTexts {
+private fun resolveDialogTexts(state: CoogleState): DialogTexts {
     val title = when (state.dialog) {
         DialogKind.HEY_GOOGLE_INFO -> "Hey Google"
         else -> stringResource(when (state.dialog) {
@@ -82,7 +82,7 @@ private fun resolveDialogTexts(state: CoogleState, saving: Boolean): DialogTexts
         else -> R.string.dialog_confirm_ok
     })
     val confirmEnabled = when (state.dialog) {
-        DialogKind.RESTART -> state.canInteract && !saving
+        DialogKind.RESTART -> state.canInteract && state.pendingChanges.isEmpty()
         DialogKind.COMPANION -> state.canInteract && !state.companionChecking
         else -> !state.busy && !state.restarting
     }
@@ -96,13 +96,12 @@ private fun resolveDialogTexts(state: CoogleState, saving: Boolean): DialogTexts
 @Composable
 internal fun CouiCoogleDialog(
     current: CoogleState,
-    saving: Boolean,
     backdrop: io.github.suqi8.coui.kmp.blur.LayerBackdrop?,
     onClosingChange: (Boolean) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val dialogTexts = if (current.dialog != DialogKind.NONE) resolveDialogTexts(current, saving) else null
+    val dialogTexts = if (current.dialog != DialogKind.NONE) resolveDialogTexts(current) else null
     CouiRetainedDialog(
         data = dialogTexts,
         backdrop = backdrop,
@@ -120,9 +119,9 @@ internal fun CouiCoogleDialog(
 }
 
 @Composable
-internal fun MaterialCoogleDialog(current: CoogleState, saving: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun MaterialCoogleDialog(current: CoogleState, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     if (current.dialog == DialogKind.NONE) return
-    val texts = resolveDialogTexts(current, saving)
+    val texts = resolveDialogTexts(current)
     val icon = when (current.dialog) {
         DialogKind.COMPANION, DialogKind.COMPANION_INFO, DialogKind.INSTALLED -> ControlIcons.OutlinedExtension
         DialogKind.HEY_GOOGLE_INFO -> ControlIcons.Mic

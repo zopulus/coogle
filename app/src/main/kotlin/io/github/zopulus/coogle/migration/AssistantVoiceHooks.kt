@@ -191,6 +191,12 @@ internal object AssistantVoiceHooks {
     }
     private val roleReflection by lazy { RoleReflection() }
 
+    fun contextForUser(context: Context, userId: Int): Context {
+        val ref = roleReflection
+        val user = ref.userHandleOf.invoke(null, userId)
+        return ref.createContextAsUser.invoke(context, user, 0) as Context
+    }
+
     private fun reconcileAssistantRoleState(context: Context, userId: Int, generation: Any? = null): Boolean {
         val token = Binder.clearCallingIdentity()
         return runCatching {

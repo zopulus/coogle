@@ -29,18 +29,53 @@ final class CompanionInstaller {
                 + "else awk -f \"$d/hotword-status.awk\"; fi", 7).trim();
     }
 
-    static String setFeatures(boolean heyGoogle, boolean androidAuto, boolean stageAuto) throws Exception {
-        return state(run(controlCommand(heyGoogle, androidAuto, stageAuto), 30));
+    static String preserveMissingAutoRequest(boolean heyGoogle) throws Exception {
+        return state(run(controlCommand(heyGoogle, true, false), 30));
+    }
+    // Persist one private undo record per module. A stale record cannot match another save.
+    static final class Change {
+        private final String id = java.util.UUID.randomUUID().toString();
+        private boolean started;
+        String apply(boolean hey, boolean auto, boolean stage) throws Exception {
+            started = true;
+            String result = run("tx=" + id + "; " + controlCommand(hey, auto, stage), 30);
+            // Preparation errors are returned before either configuration is touched.
+            if (result.trim().startsWith("AUTO_")) started = false;
+            return state(result);
+        }
+        void rollback() throws Exception {
+            if (!started) return;
+            run("for d in " + DIR + " /data/adb/modules_update/coogle_companion; do "
+                    + "old=$d/features.previous; [ -f \"$old\" ] || continue; "
+                    + "[ \"$(head -n 1 \"$old\")\" = " + id + " ] || continue; "
+                    + "if [ \"$(sed -n '2p' \"$old\")\" = absent ]; then rm -f \"$d/features.conf\" || exit 1; "
+                    + "else tail -n +2 \"$old\" > \"$d/features.conf.tmp\" && chmod 0600 \"$d/features.conf.tmp\" "
+                    + "&& mv -f \"$d/features.conf.tmp\" \"$d/features.conf\" || exit 1; fi; "
+                    + "rm -f \"$old\" || exit 1; done; exit 0", 20);
+        }
     }
     private static String controlCommand(boolean heyGoogle, boolean androidAuto, boolean stageAuto) {
         String conf = "hey=" + (heyGoogle ? "1" : "0") + "\\nauto=" + (androidAuto ? "1" : "0") + "\\n";
-        return "for d in " + DIR + " /data/adb/modules_update/coogle_companion; do "
+        // Only the pending module will be mounted on the next boot. Stage there first
+        // so an older live script cannot block the upgrade. Keep both configs in sync.
+        String stage = stageAuto
+                ? "d=" + DIR + "; if [ -f /data/adb/modules_update/coogle_companion/module.prop ]; then "
+                + "d=/data/adb/modules_update/coogle_companion; fi; "
+                + "if [ -f \"$d/copy-auto.sh\" ] && grep -q '^controlVersion=1$' \"$d/module.prop\"; then "
+                + "( . \"$d/copy-auto.sh\" && prepare_android_auto \"$d\" 1 ); case $? in "
+                + "0) ;; 2) echo AUTO_NOT_INSTALLED; exit 0;; 3) echo AUTO_QUERY_FAILED; exit 0;; "
+                + "*) if [ \"$(sed -n 's/^payloadRevision=//p' \"$d/module.prop\")\" -lt 10 ] 2>/dev/null; then echo AUTO_UPDATE_REQUIRED; "
+                + "else echo AUTO_STAGE_FAILED; fi; exit 0;; esac; fi; "
+                : "";
+        return stage + "for d in " + DIR + " /data/adb/modules_update/coogle_companion; do "
                 + "if [ -f \"$d/features.sh\" ] && grep -q '^controlVersion=1$' \"$d/module.prop\" 2>/dev/null; then "
-                + (stageAuto ? "if [ -f \"$d/copy-auto.sh\" ]; then ( . \"$d/copy-auto.sh\"; prepare_android_auto \"$d\" 1 ); rc=$?; "
-                        + "if [ \"$rc\" = 2 ]; then echo AUTO_NOT_INSTALLED; exit 0; elif [ \"$rc\" != 0 ]; then exit 1; fi; fi; " : "")
                 + "if ! printf '" + conf + "' | cmp -s - \"$d/features.conf\"; then "
+                + "if [ -n \"$tx\" ]; then umask 077; "
+                + "{ echo \"$tx\" && if [ -f \"$d/features.conf\" ]; then cat \"$d/features.conf\"; else echo absent; fi; } "
+                + "> \"$d/features.previous.tmp\" && mv -f \"$d/features.previous.tmp\" \"$d/features.previous\" "
+                + "|| { echo CONFIG_WRITE_FAILED; exit 0; }; fi; "
                 + "printf '" + conf + "' > \"$d/features.conf.tmp\" && "
-                + "chmod 0600 \"$d/features.conf.tmp\" && mv -f \"$d/features.conf.tmp\" \"$d/features.conf\" || exit 1; "
+                + "chmod 0600 \"$d/features.conf.tmp\" && mv -f \"$d/features.conf.tmp\" \"$d/features.conf\" || { echo CONFIG_WRITE_FAILED; exit 0; }; "
                 + "fi; fi; done; "
                 + statusCommand();
     }
@@ -65,11 +100,15 @@ final class CompanionInstaller {
     private static String state(String output) throws java.io.IOException {
         output = output.trim();
         String state = output.substring(output.lastIndexOf('\n') + 1).trim();
-        if ("AUTO_NOT_INSTALLED".equals(state))
-            throw new UserException(R.string.err_android_auto_not_installed);
-        if (!java.util.Set.of("MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UPDATE_REQUIRED", "UPDATE_AVAILABLE").contains(state))
-            throw new UserException(R.string.err_companion_status);
-        return state;
+        return switch (state) {
+            case "MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UPDATE_REQUIRED", "UPDATE_AVAILABLE" -> state;
+            case "AUTO_NOT_INSTALLED" -> throw new UserException(R.string.err_android_auto_not_installed);
+            case "AUTO_QUERY_FAILED" -> throw new UserException(R.string.err_android_auto_query);
+            case "AUTO_STAGE_FAILED" -> throw new UserException(R.string.err_android_auto_stage);
+            case "AUTO_UPDATE_REQUIRED" -> throw new UserException(R.string.err_android_auto_update);
+            case "CONFIG_WRITE_FAILED" -> throw new UserException(R.string.err_companion_write);
+            default -> throw new UserException(R.string.err_companion_status);
+        };
     }
     static String installAndSetFeatures(Context context, boolean heyGoogle, boolean androidAuto) throws Exception {
         Path zip = context.getCacheDir().toPath().resolve("coogle-companion.zip");

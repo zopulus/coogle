@@ -15,12 +15,12 @@ final class RootShell {
             super(reason.name());
             this.reason = reason;
         }
-        int messageRes() {
+        int messageRes(int operationError) {
             return switch (reason) {
                 case AUTHORIZATION -> R.string.err_root_authorization;
                 case UNAVAILABLE -> R.string.err_root_unavailable;
                 case TIMEOUT -> R.string.err_root_timeout;
-                case EXECUTION -> R.string.err_root_execution;
+                case EXECUTION -> operationError;
             };
         }
     }

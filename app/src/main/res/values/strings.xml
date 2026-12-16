@@ -86,7 +86,6 @@
     <string name="pref_gallery_lens_title">Camera &amp; Photos Lens</string>
     <string name="pref_gallery_lens_summary">Enable Google Lens in Camera and Photos</string>
 
-    <string name="saving_ellipsis">Saving…</string>
     <string name="loading_installing_companion">Installing companion…</string>
     <string name="loading_restarting_scopes">Restarting scopes…</string>
     <string name="a11y_state_saving">Saving</string>
@@ -140,7 +139,10 @@
     <string name="err_root_authorization">Grant Root access in KernelSU and try again.</string>
     <string name="err_root_unavailable">No working Root environment detected. Check whether KernelSU is running properly.</string>
     <string name="err_root_timeout">Operation timed out. Please try again.</string>
-    <string name="err_root_execution">Operation failed. Check system compatibility.</string>
+    <string name="err_android_auto_query">Could not read Android Auto package information. Wait for installation or updates to finish and try again.</string>
+    <string name="err_android_auto_stage">Could not copy or verify Android Auto files. Check free storage and reinstall the companion if needed.</string>
+    <string name="err_android_auto_update">Update the companion and restart your device before enabling Android Auto.</string>
+    <string name="err_companion_write">Could not save companion settings. Check free storage and write access to the module directory.</string>
 
     <string name="err_scope_request_incomplete">Scope request was not completed. Select the required apps manually in LSPosed and try again.</string>
     <string name="err_scope_request_failed">Unable to request scopes. Check the LSPosed connection and select the required apps manually.</string>
@@ -220,4 +222,5 @@
     <string name="detector_software">Software hotword detection is active</string>
     <string name="detector_inactive">No active hotword detection session</string>
     <string name="detector_unknown">Hotword status unavailable</string>
+    <string name="err_companion_recovery">Settings could not be fully restored. Reopen Coogle and check the companion switches.</string>
 </resources>

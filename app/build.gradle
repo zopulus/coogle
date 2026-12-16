@@ -16,6 +16,15 @@ if (signingPath) {
     }
 }
 
+// Local debug builds remain available. Never publish a debug-signed release.
+tasks.configureEach { task ->
+    if (task.name in ['packageRelease', 'bundleRelease', 'assembleRelease']) {
+        task.doFirst {
+            if (!signingPath) throw new GradleException('Set COOGLE_SIGNING_PROPERTIES for release builds')
+        }
+    }
+}
+
 android {
     namespace 'io.github.zopulus.coogle'
     compileSdk { version = release(37) }
@@ -39,7 +48,7 @@ android {
     }
     buildTypes {
         release {
-            signingConfig = signingPath ? signingConfigs.externalRelease : signingConfigs.debug
+            if (signingPath) signingConfig = signingConfigs.externalRelease
             minifyEnabled true
             shrinkResources true
             vcsInfo { include = false }

@@ -93,11 +93,15 @@ final class AppDexTargets implements AutoCloseable {
         try {
             channel = FileChannel.open(new File(cache.getParentFile(), "coogle_lens.lock").toPath(),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            // Wait at most a few frames on a cold start. Another process may publish
+            // before releasing its lock. The caller rechecks the cache in either case.
             long start = System.nanoTime();
+            long stamp = cache.lastModified();
             do {
                 if (channel.tryLock() != null) return channel;
-                Thread.sleep(12);
-            } while (System.nanoTime() - start < 350_000_000L);
+                if (cache.lastModified() != stamp) break;
+                Thread.sleep(8);
+            } while (System.nanoTime() - start < 64_000_000L);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException unavailable) {

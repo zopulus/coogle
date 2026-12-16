@@ -52,8 +52,7 @@ internal object WalletKeyguardHooks {
                         if (!showing.getBoolean(mediator) || occluded.getBoolean(mediator)) return@runCatching false
                         val context = contextField.get(mediator) as? Context ?: return@runCatching false
                         val task = context.getSystemService(ActivityManager::class.java)?.getRunningTasks(1)?.firstOrNull() ?: return@runCatching false
-                        if (task.topActivity?.packageName != "com.google.android.apps.walletnfcrel" ||
-                            task.baseIntent.action != "com.google.android.apps.wallet.main.QUICKDRAW" ||
+                        if (!WalletPreviewHooks.isPreviewTask(task.topActivity, task.baseIntent) ||
                             taskUser.getInt(task) != selectedUser.invoke(users.get(mediator))) return@runCatching false
                         if (current != null && current.handler !== handler) return@runCatching false
                         val pending = current ?: Pending(handler, mediator).also { state = it }

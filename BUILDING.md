@@ -4,4 +4,4 @@
 
 主 APK 和附属模块共用 version.properties。APK 仅构建 arm64-v8a，Release 启用 R8 与资源压缩。单独构建附属模块可配置 JAVA_HOME 和 ANDROID_HOME 后运行 `python -B companion/build_combined.py`，输出位于 `build/Coogle-Companion-<版本号>.zip`。
 
-APK 当前使用本机 Android debug keystore 签名，不同计算机的默认签名不相同。
+正式版主 APK 构建前请将 COOGLE_SIGNING_PROPERTIES 指向仓库外的签名配置，提供 signing.storeFile、signing.storePassword、signing.keyAlias 和 signing.keyPassword。build.ps1 会核对正式版证书。调试密钥仅用于本地调试和静态资源覆盖包。

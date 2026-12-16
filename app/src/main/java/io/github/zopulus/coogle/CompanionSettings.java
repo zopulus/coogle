@@ -16,8 +16,9 @@ final class CompanionSettings {
         boolean previousAuto = requested(settings, FeaturePolicy.ANDROID_AUTO);
         boolean hey = FeaturePolicy.HEY_GOOGLE.equals(key) ? enabled : previousHey;
         boolean auto = FeaturePolicy.ANDROID_AUTO.equals(key) ? enabled : previousAuto;
+        var change = new CompanionInstaller.Change();
         try {
-            String state = CompanionInstaller.setFeatures(hey, auto, enabled && FeaturePolicy.ANDROID_AUTO.equals(key));
+            String state = change.apply(hey, auto, enabled && FeaturePolicy.ANDROID_AUTO.equals(key));
             if (enabled && !installed(state)) throw new UserException(R.string.err_companion_required);
             syncPreferences(settings, hey, auto, state,
                     hey && !FeaturePolicy.HEY_GOOGLE.equals(key) && settings.getBoolean("hey_blocked", false),
@@ -26,8 +27,10 @@ final class CompanionSettings {
         } catch (Exception failure) {
             // No privileged command ran when the root handshake could not complete.
             if (RootShell.commandNotStarted(failure)) throw failure;
-            try { CompanionInstaller.setFeatures(previousHey, previousAuto, false); }
+            try { change.rollback(); }
             catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
+            if (failure.getSuppressed().length != 0)
+                throw new UserException(R.string.err_companion_recovery, failure);
             throw failure;
         }
     }
@@ -53,7 +56,7 @@ final class CompanionSettings {
         } catch (UserException missingAuto) {
             if (auto && missingAuto.messageRes == R.string.err_android_auto_not_installed) {
                 // Preserve the request if the package disappeared during installation.
-                state = CompanionInstaller.setFeatures(hey, true, false);
+                state = CompanionInstaller.preserveMissingAutoRequest(hey);
             } else {
                 throw missingAuto;
             }

@@ -38,13 +38,14 @@ class MainActivity : ComponentActivity() {
         // Main-thread state survives Activity recreation together with the queued work.
         private var activeInstance = WeakReference<MainActivity>(null)
         private val pendingUiEvents = ArrayDeque<MainActivity.() -> Unit>()
-        private var savingKeys by mutableStateOf(emptySet<String>())
+        private var pendingChanges by mutableStateOf(emptyMap<String, Boolean>())
         private var busyState by mutableStateOf(false)
         private var restartingState by mutableStateOf(false)
         private var companionCheckingState by mutableStateOf(false)
         private var checkingUpdateState by mutableStateOf(false)
         private var updateInFlight = false
         private var updateManualRequested = false
+        private val queuedEnables = linkedSetOf<String>()
         private val pendingReloads = linkedSetOf<String>()
         private const val UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000L
         private var autoCheckedUpdateThisProcess = false
@@ -59,6 +60,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private var restartAffectedOnly = false
     private var preferences: SharedPreferences? = null
     private var lastCompanionCheck: Long? = null
     private val main = mainHandler
@@ -114,7 +116,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            CoogleScreen(effectiveState(), savingKeys, uiStyle, ::changeSetting, ::grantMissingScopes,
+            CoogleScreen(effectiveState(), uiStyle, ::changeSetting, ::grantMissingScopes,
                 ::openAssistant, ::changeIconVisibility,
                 {
                     state = state.copy(dialog = DialogKind.COMPANION, detectorSummary = null)
@@ -123,7 +125,7 @@ class MainActivity : ComponentActivity() {
                 ::showDialog,
                 { checkForUpdate(manual = true) }, ::changeAutoCheckUpdate, ::dismissUpdateDialog, ::openUrl,
                 ::confirmDialog, ::dismissDialog,
-                { state = state.copy(dialog = DialogKind.RESTART, restartTargets = pendingReloads.toList()) },
+                { restartAffectedOnly = true; state = state.copy(dialog = DialogKind.RESTART) },
                 ::changeUiStyle)
         }
     }
@@ -158,6 +160,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun effectiveState(): CoogleState = state.copy(
+        pendingChanges = pendingChanges,
+        restartTargets = if (state.dialog == DialogKind.RESTART) restartTargets() else emptyList(),
         busy = busyState,
         restarting = restartingState,
         companionChecking = companionCheckingState,
@@ -178,6 +182,7 @@ class MainActivity : ComponentActivity() {
         if (isDestroyed) return
         preferences?.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         scopeRead++
+        if (service == null) queuedEnables.clear()
         lastCompanionCheck = null
         preferences = runCatching {
             service?.getRemotePreferences(FeatureConfig.GROUP)?.also {
@@ -225,11 +230,14 @@ class MainActivity : ComponentActivity() {
 
     private fun changeSetting(key: String, enabled: Boolean) {
         val current = effectiveState()
-        if (!current.canChangeFeature(key, enabled) || preferences == null || key in savingKeys) return
+        if (!current.canChangeFeature(key, enabled) || preferences == null || key in pendingChanges) return
         if (current.features[key] == enabled) return
         val required = if (enabled) FeatureScopes.required(key) else emptyList()
-        if (required.isNotEmpty()) SettingsConnection.requestScopes(key, required, settingsWorker)
-        else saveSetting(key, enabled)
+        when {
+            required.isEmpty() -> saveSetting(key, enabled)
+            current.scopePending -> queuedEnables.add(key)
+            else -> SettingsConnection.requestScopes(key, required, settingsWorker)
+        }
     }
 
     private fun grantMissingScopes(packages: List<String>) {
@@ -241,23 +249,29 @@ class MainActivity : ComponentActivity() {
         if (!isDestroyed) state = state.copy(scopePending = pending)
     }
 
-    fun onScopeResult(key: String?, errorRes: Int?) {
+    fun onScopeResult(key: String?, errorRes: Int?, granted: Set<String>?) {
         if (isDestroyed) return
-        syncPreferences(refreshScopes = true)
-        if (errorRes != null) { error(getString(errorRes)); return }
-        if (key == null) {
-            Toast.makeText(this, R.string.toast_scopes_granted, Toast.LENGTH_SHORT).show()
-            return
+        if (granted != null) {
+            scopeRead++
+            state = state.copy(grantedScopes = granted)
+        } else refreshScopes()
+        when {
+            errorRes != null -> error(getString(errorRes))
+            key == null -> Toast.makeText(this, R.string.toast_scopes_granted, Toast.LENGTH_SHORT).show()
+            effectiveState().canChangeFeature(key, true) -> saveSetting(key, true)
         }
-        if (!effectiveState().canChangeFeature(key, true) || preferences == null || key in savingKeys) return
-        saveSetting(key, true)
+        while (!state.scopePending && queuedEnables.isNotEmpty()) {
+            val next = queuedEnables.first()
+            queuedEnables.remove(next)
+            if (next != key) changeSetting(next, true)
+        }
     }
 
     private fun saveSetting(key: String, enabled: Boolean) {
         val settings = preferences ?: return
-        if (key in savingKeys) return
+        if (key in pendingChanges) return
         val appContext = applicationContext
-        savingKeys += key
+        pendingChanges += key to enabled
         val executor = if (FeaturePolicy.requiresCompanion(key) || key == FeaturePolicy.WALLET) worker else settingsWorker
         executor.execute {
             var supportState: CompanionState? = null
@@ -273,7 +287,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             mainHandler.post {
-                savingKeys -= key
+                pendingChanges -= key
                 dispatchToActivity {
                     syncPreferences()
                     result.onSuccess {
@@ -377,16 +391,15 @@ class MainActivity : ComponentActivity() {
         uiCache.edit { putString("companion", value.name) }
     }
 
+    private fun restartTargets() = if (restartAffectedOnly) pendingReloads.toList() else emptyList()
+
     private fun restartScopes() {
-        if (restartingState || busyState || state.scopePending) return
+        if (restartingState || busyState || state.scopePending || pendingChanges.isNotEmpty()) return
         val userId = android.os.Process.myUid() / 100000
-        val targets = state.restartTargets
+        val targets = restartTargets()
         restartingState = true
-        // Capture all ordinary saves already queued, including those from a destroyed Activity.
-        val pendingSettings = settingsWorker.submit { }
         worker.execute {
             val result = runCatching {
-                pendingSettings.get()
                 val granted = SettingsConnection.currentScope()
                 val selected = if (targets.isEmpty()) granted else targets.filter { it in granted }
                 val command = ScopeRestart.command(selected, userId)
@@ -439,7 +452,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showDialog(kind: DialogKind) {
-        state = state.copy(dialog = kind, restartTargets = emptyList())
+        restartAffectedOnly = false
+        state = state.copy(dialog = kind)
     }
     private fun dismissDialog() {
         detectorRequest++
@@ -452,7 +466,7 @@ class MainActivity : ComponentActivity() {
             dialogText = failureMessage(failure, fallbackRes))
     }
     private fun failureMessage(failure: Throwable, @StringRes fallbackRes: Int): String = when (failure) {
-        is RootShell.Failure -> getString(failure.messageRes())
+        is RootShell.Failure -> getString(failure.messageRes(fallbackRes))
         is UserException -> getString(failure.messageRes)
         else -> getString(fallbackRes)
     }

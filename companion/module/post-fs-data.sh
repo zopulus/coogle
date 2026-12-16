@@ -1,6 +1,6 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
-rm -f "$MODDIR/applied-boot-id"
+rm -f "$MODDIR/applied-boot-id" "$MODDIR/features.previous"
 . "$MODDIR/features.sh"
 . "$MODDIR/native-translate.sh"
 . "$MODDIR/mount-google.sh"
@@ -23,6 +23,12 @@ if ! apply_features || ! prepare_google_mount "$MODDIR" || ! prepare_native_tran
 fi
 if [ -f "$MODDIR/component-error" ]; then
     rm -f "$MODDIR/component-error" "$MODDIR/skip_mount"
+fi
+# Release parked copies only after a successful disable, never on a failed mount.
+if [ "$auto" = 0 ] && grep -qx 'auto=0' "$MODDIR/boot-request.conf" && [ -n "$MODDIR" ]; then
+    rm -rf "$MODDIR/optional/system/priv-app/AndroidAuto"
+    rm -f "$MODDIR/optional/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
+        "$MODDIR/optional/system/etc/sysconfig/coogle-auto.xml" "$MODDIR/auto-staged-info"
 fi
 save_features "$MODDIR/applied-features.conf" || exit 1
 # Installation state is independent of the Hey Google choice.

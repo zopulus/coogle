@@ -139,7 +139,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Unlock
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.PreferenceCategoryMarginStartType
-import io.github.suqi8.coui.kmp.preference.SwitchLoadingPreference
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.COUILayoutGrid
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
@@ -147,7 +147,6 @@ import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
 import io.github.zopulus.coogle.BuildConfig
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.R
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class MainTab(@StringRes val titleRes: Int) {
@@ -200,7 +199,6 @@ private fun PaddingValues.withBottomBar(bottomBar: PaddingValues): PaddingValues
 @Composable
 fun CoogleScreen(
     state: CoogleState,
-    savingKeys: Set<String>,
     style: UiStyle,
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
@@ -226,7 +224,6 @@ fun CoogleScreen(
             else -> SubPage.NONE
         }
     }
-    val restartEnabled = state.canInteract && savingKeys.isEmpty()
     CoogleTheme(style) {
         val overlayBackdrop = if (style == UiStyle.COUI) rememberPageBackdrop() else null
         var updateClosing by remember { mutableStateOf(false) }
@@ -257,8 +254,6 @@ fun CoogleScreen(
                                 initialTab = selectedTab,
                                 onTabChange = { selectedTab = it },
                                 state = state,
-                                savingKeys = savingKeys,
-                                restartEnabled = restartEnabled,
                                 onSetting = onSetting,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
@@ -274,8 +269,6 @@ fun CoogleScreen(
                                 initialTab = selectedTab,
                                 onTabChange = { selectedTab = it },
                                 state = state,
-                                savingKeys = savingKeys,
-                                restartEnabled = restartEnabled,
                                 onSetting = onSetting,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
@@ -306,7 +299,6 @@ fun CoogleScreen(
                 if (style == UiStyle.COUI) {
                     CouiCoogleDialog(
                         current = state,
-                        saving = savingKeys.isNotEmpty(),
                         backdrop = overlayBackdrop,
                         onClosingChange = { dialogClosing = it },
                         onConfirm = onDialogConfirm,
@@ -318,7 +310,7 @@ fun CoogleScreen(
                         onClosingChange = { loadingClosing = it },
                     )
                 } else {
-                    MaterialCoogleDialog(state, savingKeys.isNotEmpty(), onDialogConfirm, onDialogDismiss)
+                    MaterialCoogleDialog(state, onDialogConfirm, onDialogDismiss)
                     MaterialCoogleLoadingDialog(state)
                 }
                 UpdateAvailableDialog(
@@ -343,8 +335,6 @@ private fun CouiCoogleApp(
     initialTab: MainTab,
     onTabChange: (MainTab) -> Unit,
     state: CoogleState,
-    savingKeys: Set<String>,
-    restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
@@ -401,7 +391,6 @@ private fun CouiCoogleApp(
                             MainTab.HOME -> CouiHomeTab(
                                 state = state,
                                 bottomBarPadding = bottomBarPadding,
-                                restartEnabled = restartEnabled,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
                                 onCompanion = onCompanion,
@@ -411,9 +400,7 @@ private fun CouiCoogleApp(
                             )
                             MainTab.FEATURES -> CouiFeaturesTab(
                                 state = state,
-                                savingKeys = savingKeys,
                                 bottomBarPadding = bottomBarPadding,
-                                restartEnabled = restartEnabled,
                                 onSetting = onSetting,
                                 onHeyGoogleInfo = { onInfo(DialogKind.HEY_GOOGLE_INFO) },
                                 onGrantMissingScopes = onGrantMissingScopes,
@@ -421,9 +408,7 @@ private fun CouiCoogleApp(
                             )
                             MainTab.SETTINGS -> CouiSettingsTab(
                                 state = state,
-                                savingKeys = savingKeys,
                                 bottomBarPadding = bottomBarPadding,
-                                restartEnabled = restartEnabled,
                                 onSetting = onSetting,
                                 onCompanion = onCompanion,
                                 onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
@@ -572,7 +557,6 @@ private fun Modifier.couiCardSpacing(horizontalPadding: Dp): Modifier =
 private fun CouiHomeTab(
     state: CoogleState,
     bottomBarPadding: PaddingValues,
-    restartEnabled: Boolean,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
     onCompanion: () -> Unit,
@@ -586,7 +570,7 @@ private fun CouiHomeTab(
         title = "Coogle",
         subtitle = stringResource(R.string.app_subtitle),
         showRestart = true,
-        restartEnabled = restartEnabled,
+        restartEnabled = state.controlsEnabled,
         onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         val canInteract = state.canInteract
@@ -686,9 +670,7 @@ private fun CouiHomeTab(
 @Composable
 private fun CouiFeaturesTab(
     state: CoogleState,
-    savingKeys: Set<String>,
     bottomBarPadding: PaddingValues,
-    restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onHeyGoogleInfo: () -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
@@ -698,7 +680,7 @@ private fun CouiFeaturesTab(
     CouiPageScaffold(
         title = stringResource(R.string.tab_features),
         showRestart = true,
-        restartEnabled = restartEnabled,
+        restartEnabled = state.controlsEnabled,
         onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         val canGrant = state.canInteract
@@ -716,13 +698,13 @@ private fun CouiFeaturesTab(
                 }
             }
             couiGroup("group_assistant_search", R.string.group_assistant_search, horizontalPadding) {
-                assistantSearchRows(state, savingKeys, onSetting, onHeyGoogleInfo)
+                assistantSearchRows(state, onSetting, onHeyGoogleInfo)
             }
             couiGroup("group_lens", R.string.lens_settings_title, horizontalPadding) {
-                lensRows(state, savingKeys, onSetting)
+                lensRows(state, onSetting)
             }
             couiGroup("group_other_features", R.string.group_other_features, horizontalPadding) {
-                otherFeatureRows(state, savingKeys, onSetting)
+                otherFeatureRows(state, onSetting)
             }
         }
     }
@@ -731,9 +713,7 @@ private fun CouiFeaturesTab(
 @Composable
 private fun CouiSettingsTab(
     state: CoogleState,
-    savingKeys: Set<String>,
     bottomBarPadding: PaddingValues,
-    restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
@@ -748,7 +728,7 @@ private fun CouiSettingsTab(
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         CouiPageList(listState, pagePadding.withBottomBar(bottomBarPadding), scrollBehavior) {
             couiGroup("group_other_settings", R.string.group_other_settings, horizontalPadding) {
-                otherSettingsRows(state, savingKeys, restartEnabled, onSetting, onCompanion, onCompanionInfo, onRestart)
+                otherSettingsRows(state, onSetting, onCompanion, onCompanionInfo, onRestart)
             }
             couiGroup("group_appearance", R.string.group_appearance, horizontalPadding) {
                 appearanceRows(state, onUiStyle, onIconVisibility, onAbout)
@@ -790,8 +770,6 @@ private fun MaterialCoogleApp(
     initialTab: MainTab,
     onTabChange: (MainTab) -> Unit,
     state: CoogleState,
-    savingKeys: Set<String>,
-    restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
@@ -859,8 +837,8 @@ private fun MaterialCoogleApp(
                     scrollBehavior = bar,
                     actions = {
                         if (tab == MainTab.HOME || tab == MainTab.FEATURES) {
-                            IconButton(onClick = onRestart, enabled = restartEnabled) {
-                                MaterialControlIcon(ControlIcons.Restart, restartLabel, restartEnabled)
+                            IconButton(onClick = onRestart, enabled = state.controlsEnabled) {
+                                MaterialControlIcon(ControlIcons.Restart, restartLabel, state.controlsEnabled)
                             }
                         }
                     },
@@ -879,7 +857,6 @@ private fun MaterialCoogleApp(
                     MainTab.FEATURES -> MaterialFeaturesTab(
                         modifier = bodyModifier,
                         state = state,
-                        savingKeys = savingKeys,
                         onSetting = onSetting,
                         onHeyGoogleInfo = { onInfo(DialogKind.HEY_GOOGLE_INFO) },
                         onGrantMissingScopes = onGrantMissingScopes,
@@ -887,8 +864,6 @@ private fun MaterialCoogleApp(
                     MainTab.SETTINGS -> MaterialSettingsTab(
                         modifier = bodyModifier,
                         state = state,
-                        savingKeys = savingKeys,
-                        restartEnabled = restartEnabled,
                         onSetting = onSetting,
                         onCompanion = onCompanion,
                         onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
@@ -1047,7 +1022,6 @@ private fun MaterialSystemInfoCard() {
 private fun MaterialFeaturesTab(
     modifier: Modifier,
     state: CoogleState,
-    savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
     onHeyGoogleInfo: () -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
@@ -1073,13 +1047,13 @@ private fun MaterialFeaturesTab(
             )
         }
         MaterialGroup(stringResource(R.string.group_assistant_search)) {
-            assistantSearchRows(state, savingKeys, onSetting, onHeyGoogleInfo)
+            assistantSearchRows(state, onSetting, onHeyGoogleInfo)
         }
         MaterialGroup(stringResource(R.string.lens_settings_title)) {
-            lensRows(state, savingKeys, onSetting)
+            lensRows(state, onSetting)
         }
         MaterialGroup(stringResource(R.string.group_other_features)) {
-            otherFeatureRows(state, savingKeys, onSetting)
+            otherFeatureRows(state, onSetting)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -1089,8 +1063,6 @@ private fun MaterialFeaturesTab(
 private fun MaterialSettingsTab(
     modifier: Modifier,
     state: CoogleState,
-    savingKeys: Set<String>,
-    restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
@@ -1105,7 +1077,7 @@ private fun MaterialSettingsTab(
             .padding(horizontal = 16.dp),
     ) {
         MaterialGroup(stringResource(R.string.group_other_settings)) {
-            otherSettingsRows(state, savingKeys, restartEnabled, onSetting, onCompanion, onCompanionInfo, onRestart)
+            otherSettingsRows(state, onSetting, onCompanion, onCompanionInfo, onRestart)
         }
         MaterialGroup(stringResource(R.string.group_appearance)) {
             appearanceRows(state, onUiStyle, onIconVisibility, onAbout)
@@ -1116,121 +1088,94 @@ private fun MaterialSettingsTab(
 
 private fun SettingsGroupBuilder.assistantSearchRows(
     state: CoogleState,
-    savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
     onHeyGoogleInfo: () -> Unit,
 ) {
-    val available = state.canInteract
-    val hey = state.features[FeaturePolicy.HEY_GOOGLE]
     item(FeaturePolicy.HEY_GOOGLE) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Mic else ControlIcons.Mic
-        ToggleRow(index, count, icon,
-            "Hey Google", featureSummary(state, FeaturePolicy.HEY_GOOGLE, stringResource(state.heySummaryRes)),
-            checked = hey, enabled = state.canChangeFeature(FeaturePolicy.HEY_GOOGLE, hey != true),
-            onChange = { onSetting(FeaturePolicy.HEY_GOOGLE, it) },
-            saving = FeaturePolicy.HEY_GOOGLE in savingKeys,
-            onInfo = onHeyGoogleInfo)
+        FeatureToggle(index, count, FeaturePolicy.HEY_GOOGLE, icon,
+            "Hey Google", stringResource(state.heySummaryRes),
+            state, onSetting, onHeyGoogleInfo)
     }
     item(FeaturePolicy.NAVIGATION) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_navigation_coui) else ControlIcons.TouchApp
-        ToggleRow(index, count, icon, stringResource(R.string.pref_navigation_title),
-            featureSummary(state, FeaturePolicy.NAVIGATION, stringResource(state.navigationSummaryRes)),
-            state.features[FeaturePolicy.NAVIGATION], available,
-            { onSetting(FeaturePolicy.NAVIGATION, it) }, FeaturePolicy.NAVIGATION in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.NAVIGATION, icon,
+            stringResource(R.string.pref_navigation_title), stringResource(state.navigationSummaryRes),
+            state, onSetting)
     }
     item(FeaturePolicy.SEARCH_BAR) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Search else ControlIcons.Search
-        ToggleRow(index, count, icon,
-            stringResource(R.string.pref_search_bar_title),
-            featureSummary(state, FeaturePolicy.SEARCH_BAR, stringResource(R.string.pref_search_bar_summary)),
-            state.features[FeaturePolicy.SEARCH_BAR], available,
-            { onSetting(FeaturePolicy.SEARCH_BAR, it) }, FeaturePolicy.SEARCH_BAR in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.SEARCH_BAR, icon,
+            stringResource(R.string.pref_search_bar_title), stringResource(R.string.pref_search_bar_summary),
+            state, onSetting)
     }
 }
 
 private fun SettingsGroupBuilder.lensRows(
     state: CoogleState,
-    savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
 ) {
     item(FeaturePolicy.LENS) { index, count ->
-        LensToggle(index, count, FeaturePolicy.LENS, ImageVector.vectorResource(R.drawable.lens_talk),
+        FeatureToggle(index, count, FeaturePolicy.LENS, ImageVector.vectorResource(R.drawable.lens_talk),
             stringResource(R.string.pref_lens_talk_title), stringResource(R.string.pref_lens_talk_summary),
-            state, savingKeys, onSetting)
+            state, onSetting)
     }
     item(FeaturePolicy.ACTION_BUTTON_LENS) { index, count ->
-        LensToggle(index, count, FeaturePolicy.ACTION_BUTTON_LENS, ControlIcons.ActionButton,
+        FeatureToggle(index, count, FeaturePolicy.ACTION_BUTTON_LENS, ControlIcons.ActionButton,
             stringResource(R.string.pref_action_lens_title), stringResource(R.string.pref_action_lens_summary),
-            state, savingKeys, onSetting)
+            state, onSetting)
     }
     item(FeaturePolicy.GALLERY_LENS) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Photos else ControlIcons.PhotoLibrary
-        LensToggle(index, count, FeaturePolicy.GALLERY_LENS, icon,
+        FeatureToggle(index, count, FeaturePolicy.GALLERY_LENS, icon,
             stringResource(R.string.pref_gallery_lens_title), stringResource(R.string.pref_gallery_lens_summary),
-            state, savingKeys, onSetting)
+            state, onSetting)
     }
 }
 
 private fun SettingsGroupBuilder.otherFeatureRows(
     state: CoogleState,
-    savingKeys: Set<String>,
     onSetting: (String, Boolean) -> Unit,
 ) {
-    val available = state.canInteract
-    val auto = state.features[FeaturePolicy.ANDROID_AUTO]
     item(FeaturePolicy.WALLET) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_wallet_coui) else ControlIcons.AccountBalanceWallet
-        ToggleRow(index, count, icon,
-            stringResource(R.string.pref_wallet_title),
-            featureSummary(state, FeaturePolicy.WALLET, stringResource(R.string.pref_wallet_summary)),
-            state.features[FeaturePolicy.WALLET], available,
-            { onSetting(FeaturePolicy.WALLET, it) }, FeaturePolicy.WALLET in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.WALLET, icon,
+            stringResource(R.string.pref_wallet_title), stringResource(R.string.pref_wallet_summary),
+            state, onSetting)
     }
     item(FeaturePolicy.ANDROID_AUTO) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_auto_coui) else ControlIcons.DirectionsCar
-        ToggleRow(index, count, icon,
-            stringResource(R.string.pref_android_auto_title),
-            featureSummary(state, FeaturePolicy.ANDROID_AUTO, stringResource(state.autoSummaryRes)),
-            checked = auto,
-            enabled = state.canChangeFeature(FeaturePolicy.ANDROID_AUTO, auto != true),
-            onChange = { onSetting(FeaturePolicy.ANDROID_AUTO, it) },
-            saving = FeaturePolicy.ANDROID_AUTO in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.ANDROID_AUTO, icon,
+            stringResource(R.string.pref_android_auto_title), stringResource(state.autoSummaryRes),
+            state, onSetting)
     }
     item(FeaturePolicy.QUICK_ENTRIES) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.GridView else ControlIcons.DashboardCustomize
-        ToggleRow(index, count, icon,
-            stringResource(R.string.pref_quick_entries_title),
-            featureSummary(state, FeaturePolicy.QUICK_ENTRIES, stringResource(R.string.pref_quick_entries_summary)),
-            state.features[FeaturePolicy.QUICK_ENTRIES], available,
-            { onSetting(FeaturePolicy.QUICK_ENTRIES, it) }, FeaturePolicy.QUICK_ENTRIES in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.QUICK_ENTRIES, icon,
+            stringResource(R.string.pref_quick_entries_title), stringResource(R.string.pref_quick_entries_summary),
+            state, onSetting)
     }
 }
 
 private fun SettingsGroupBuilder.otherSettingsRows(
     state: CoogleState,
-    savingKeys: Set<String>,
-    restartEnabled: Boolean,
     onSetting: (String, Boolean) -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
 ) {
-    val available = state.canInteract
+    val available = state.controlsEnabled
     item(FeaturePolicy.GMS) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Unlock else ControlIcons.LockOpen
-        ToggleRow(index, count, icon,
-            stringResource(R.string.pref_gms_title),
-            featureSummary(state, FeaturePolicy.GMS, stringResource(R.string.pref_gms_summary)),
-            state.features[FeaturePolicy.GMS], available,
-            { onSetting(FeaturePolicy.GMS, it) }, FeaturePolicy.GMS in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.GMS, icon,
+            stringResource(R.string.pref_gms_title), stringResource(R.string.pref_gms_summary),
+            state, onSetting)
     }
     item(FeaturePolicy.GOOGLE_ENTRY) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Settings else ControlIcons.SettingsSuggest
-        ToggleRow(index, count, icon,
-            stringResource(R.string.pref_google_entry_title),
-            featureSummary(state, FeaturePolicy.GOOGLE_ENTRY, stringResource(R.string.pref_google_entry_summary)),
-            state.features[FeaturePolicy.GOOGLE_ENTRY], available,
-            { onSetting(FeaturePolicy.GOOGLE_ENTRY, it) }, FeaturePolicy.GOOGLE_ENTRY in savingKeys)
+        FeatureToggle(index, count, FeaturePolicy.GOOGLE_ENTRY, icon,
+            stringResource(R.string.pref_google_entry_title), stringResource(R.string.pref_google_entry_summary),
+            state, onSetting)
     }
     item("companion_manage") { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Layers else ControlIcons.OutlinedExtension
@@ -1246,7 +1191,7 @@ private fun SettingsGroupBuilder.otherSettingsRows(
         SettingRow(index, count, icon,
             stringResource(R.string.action_restart_scopes),
             stringResource(R.string.pref_restart_scopes_summary),
-            enabled = restartEnabled,
+            enabled = available,
             onClick = onRestart)
     }
 }
@@ -1303,19 +1248,14 @@ internal fun companionSummaryText(state: CoogleState): String = when {
 }
 
 @Composable
-private fun LensToggle(index: Int, count: Int, key: String, icon: ImageVector, title: String, summary: String,
-    state: CoogleState, savingKeys: Set<String>, onSetting: (String, Boolean) -> Unit) {
-    val checked = state.features[key]
-    ToggleRow(index, count, icon, title, featureSummary(state, key, summary), checked,
-        state.canChangeFeature(key, checked != true),
-        { onSetting(key, it) }, key in savingKeys)
-}
-
-@Composable
-private fun featureSummary(state: CoogleState, key: String, defaultSummary: String): String {
+private fun FeatureToggle(index: Int, count: Int, key: String, icon: ImageVector, title: String, summary: String,
+    state: CoogleState, onSetting: (String, Boolean) -> Unit, onInfo: (() -> Unit)? = null) {
+    val pending = state.pendingChanges[key]
+    val checked = pending ?: state.features[key]
     val missing = state.missingScopesFor(key)
-    return if (missing.isEmpty()) defaultSummary
-    else stringResource(R.string.summary_missing_scopes, formatScopeList(missing))
+    val text = if (missing.isEmpty()) summary else stringResource(R.string.summary_missing_scopes, formatScopeList(missing))
+    ToggleRow(index, count, icon, title, text, checked, state.canChangeFeature(key, checked != true),
+        { onSetting(key, it) }, pending != null, onInfo)
 }
 
 @Composable
@@ -1581,50 +1521,39 @@ internal fun CouiRowIcon(icon: ImageVector, enabled: Boolean = true) {
 internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String, summary: String?,
     checked: Boolean?, enabled: Boolean, onChange: (Boolean) -> Unit, saving: Boolean = false,
     onInfo: (() -> Unit)? = null) {
-    // Brief commits keep the row stable; interaction is blocked for the entire save.
-    var showSaving by remember(saving) { mutableStateOf(false) }
-    LaunchedEffect(saving) {
-        if (saving) {
-            delay(250)
-            showSaving = true
-        }
-    }
-    val shownSummary = if (showSaving) stringResource(R.string.saving_ellipsis) else summary
     val stateLabel = stringResource(if (saving) R.string.a11y_state_saving else when (checked) {
         true -> R.string.a11y_state_on
         false -> R.string.a11y_state_off
         null -> R.string.a11y_state_loading
     })
-    val combinedDescription = if (shownSummary != null) {
-        stringResource(R.string.a11y_title_summary, title, shownSummary)
+    val combinedDescription = if (summary != null) {
+        stringResource(R.string.a11y_title_summary, title, summary)
     } else {
         title
     }
     val toggleEnabled = enabled && checked != null
-    val rowEnabled = toggleEnabled && !showSaving
-    val toggle = { if (checked != null && !saving) onChange(!checked) }
+    val change: (Boolean) -> Unit = { if (toggleEnabled && !saving) onChange(it) }
+    val toggle = { change(checked != true) }
     val switchState: SemanticsPropertyReceiver.() -> Unit = {
         role = Role.Switch
-        if (saving || !rowEnabled) disabled()
+        if (saving || !toggleEnabled) disabled()
         if (checked != null) toggleableState = ToggleableState(checked)
         stateDescription = stateLabel
     }
-    val semantics = Modifier.semantics(properties = switchState)
     if (LocalUiStyle.current == UiStyle.COUI) {
         if (onInfo == null) {
-            SwitchLoadingPreference(
+            SwitchPreference(
                 checked = checked ?: false,
-                onCheckedChange = { if (checked != null && !saving) onChange(it) },
+                onCheckedChange = change,
                 modifier = Modifier.clearAndSetSemantics {
                     switchState()
                     contentDescription = combinedDescription
                     if (toggleEnabled && !saving) onClick { toggle(); true }
                 },
                 title = title,
-                summary = shownSummary,
+                summary = summary,
                 startAction = { CouiRowIcon(icon, toggleEnabled) },
                 enabled = toggleEnabled,
-                isLoading = showSaving
             )
         } else {
             val colors = COUITheme.colorScheme
@@ -1632,17 +1561,17 @@ internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String,
                 modifier = Modifier.semantics {
                     switchState()
                     contentDescription = combinedDescription
-                    if (rowEnabled && !saving) onClick { toggle(); true }
+                    if (toggleEnabled && !saving) onClick { toggle(); true }
                 },
                 startAction = { CouiRowIcon(icon, toggleEnabled) },
                 endActions = {
                     CouiSwitch(
                         checked = checked ?: false,
-                        onCheckedChange = { if (checked != null && !saving) onChange(it) },
-                        enabled = rowEnabled,
+                        onCheckedChange = change,
+                        enabled = toggleEnabled,
                     )
                 },
-                enabled = rowEnabled,
+                enabled = toggleEnabled,
                 onClick = toggle,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1653,9 +1582,9 @@ internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String,
                     )
                     CouiTitleInfoIcon(title, onInfo)
                 }
-                if (shownSummary != null) {
+                if (summary != null) {
                     CouiText(
-                        text = shownSummary,
+                        text = summary,
                         fontSize = 13.5.sp,
                         color = if (toggleEnabled) colors.labelSecondary else colors.disabledNeutral,
                     )
@@ -1664,7 +1593,7 @@ internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String,
         }
         return
     }
-    MaterialSettingRow(index, count, icon, title, shownSummary, toggle, semantics, rowEnabled, onInfo = onInfo) {
+    MaterialSettingRow(index, count, icon, title, summary, toggle, Modifier.semantics(properties = switchState), toggleEnabled, onInfo = onInfo) {
         if (checked == null) {
             Box(Modifier.size(width = 52.dp, height = 32.dp).background(
                 MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(16.dp)))
@@ -1673,7 +1602,7 @@ internal fun ToggleRow(index: Int, count: Int, icon: ImageVector, title: String,
         Switch(
             checked = checked,
             onCheckedChange = null,
-            enabled = enabled && !showSaving,
+            enabled = toggleEnabled,
             thumbContent = if (checked || enabled) {
                 { Icon(if (checked) ControlIcons.Check else ControlIcons.Close, null, Modifier.size(SwitchDefaults.IconSize)) }
             } else null,

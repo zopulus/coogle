@@ -7,24 +7,19 @@ prepare_android_auto() {
     require_installed=${2:-0}
     [ -n "$target_root" ] || return 1
 
+    . "$target_root/features.sh" || return 1
     apks=$(cmd package path "$AUTO_PACKAGE" 2>/dev/null) || apks=''
     if [ -z "$apks" ]; then
         # Confirm absence separately before treating a failed query as an uninstall.
-        packages=$(cmd package list packages "$AUTO_PACKAGE" 2>/dev/null) || return 1
-        [ -z "$packages" ] || return 1
+        packages=$(cmd package list packages "$AUTO_PACKAGE" 2>/dev/null) || return 3
+        [ -z "$packages" ] || return 3
     fi
-    ver_name=''
+    auto_ver=''
     if [ -n "$apks" ]; then
-        active_dump=$(dumpsys -t 10 package "$AUTO_PACKAGE" 2>/dev/null) || return 1
-        active_dump=$(printf '%s\n' "$active_dump" | sed '/^[[:space:]]*Hidden system packages:/,$d')
-        ver_name=$(printf '%s\n' "$active_dump" | sed -n 's/^[[:space:]]*versionName=//p' | head -n 1)
-        [ -n "$ver_name" ] || return 1
+        read_auto_package || return 3
     fi
-    case "$ver_name" in ''|*-stub*)
-        if [ "$require_installed" = 1 ]; then
-            echo AUTO_NOT_INSTALLED
-            return 2
-        fi
+    case "$auto_ver" in ''|*-stub*)
+        [ "$require_installed" != 1 ] || return 2
         rm -rf "$target_root/system/priv-app/AndroidAuto" \
             "$target_root/optional/system/priv-app/AndroidAuto" \
             "$target_root/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
@@ -35,7 +30,6 @@ prepare_android_auto() {
         return 0 ;;
     esac
 
-    . "$target_root/features.sh" || return 1
     manifest="$target_root/auto-staged-info"
     # Never replace a live mount. A damaged active copy needs a reinstall.
     if [ "$target_root" = "/data/adb/modules/coogle_companion" ] &&
@@ -43,7 +37,10 @@ prepare_android_auto() {
         has_auto_payload "$target_root" "$manifest"
         return $?
     fi
-    staged_sig=$(printf 'version:%s\n%s\nend' "$ver_name" "$apks")
+    staged_sig=$(printf 'version:%s\n' "$auto_ver"; apk_manifest <<EOF
+$apks
+EOF
+    ) || return 3
     if [ "$(cat "$manifest" 2>/dev/null)" = "$staged_sig" ] &&
        { has_auto_payload "$target_root" "$manifest" ||
          has_auto_payload "$target_root/optional" "$manifest"; }; then
@@ -78,10 +75,6 @@ prepare_android_auto() {
 $apks
 EOF
     [ "$has_base" = 1 ] || { rm -rf "$stage"; return 1; }
-
-    requested_perms=$(printf '%s\n' "$active_dump" | sed -n '/^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/p' |
-        sed -e '1d' -e '$d' -e 's/:.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' |
-        grep -E '^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$' || true)
 
     perm_file="$stage/permissions/privapp-permissions-coogle-auto.xml"
     {
@@ -129,7 +122,14 @@ android.permission.UWB_PRIVILEGED
 android.permission.WIFI_UPDATE_USABILITY_STATS_SCORE
 android.permission.WRITE_SECURE_SETTINGS
 BASELINE
-            [ -n "$requested_perms" ] && printf '%s\n' "$requested_perms"
+            sed -nE '/^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/ {
+                s/:.*$//
+                s/^[[:space:]]*//
+                s/[[:space:]]*$//
+                /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/p
+            }' <<EOF
+$auto_info
+EOF
         } | sort -u | while IFS= read -r perm; do
             [ -n "$perm" ] && printf '        <permission name="%s"/>\n' "$perm"
         done

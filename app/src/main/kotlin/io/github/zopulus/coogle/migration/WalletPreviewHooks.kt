@@ -3,6 +3,8 @@ package io.github.zopulus.coogle.migration
 import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.ComponentName
+import android.content.Intent
 import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge
@@ -25,6 +27,9 @@ internal object WalletPreviewHooks {
         val cardField: String,
         val valuablesField: String,
     )
+    // 26.49 routes QUICKDRAW to its own PresentationModeActivity. The native
+    // verification flow already opens the preview after one successful unlock.
+    private const val NATIVE_26_49 = "d1a2678aca1b1fd9dabad74daab9ddd66114d47d21b7c5c80e85fec8d577c659"
     private val verifiedSpecs = mapOf(
         "cb824c84a17b28b5bb13e485af3460719ba209ece789e5a454813806bd18130e" to
             Spec("xir", "xht", "b", "qag", "axcc", "axch", "brat", "g", "h"),
@@ -46,7 +51,12 @@ internal object WalletPreviewHooks {
         runCatching {
             // This authentication-sensitive binding is verified against complete APK digests only.
             // Cache the digest in Wallet's private dataDir keyed by APK size and mtime so cold starts avoid re-reading base.apk.
-            val spec = verifiedSpecs[resolveApkSha256(File(apk), dataDir)]
+            val digest = resolveApkSha256(File(apk), dataDir)
+            if (digest == NATIVE_26_49) {
+                HookLog.i("WalletPreview", "Wallet 26.49 native QUICKDRAW preview")
+                return
+            }
+            val spec = verifiedSpecs[digest]
             if (spec == null) {
                 HookLog.w("WalletPreview", "Unverified Wallet version; original authentication retained")
                 return
@@ -78,6 +88,14 @@ internal object WalletPreviewHooks {
             runCatching { cacheFile.writeText(stamp + hex, Charsets.UTF_8) }
         }
         return hex
+    }
+
+    // Also accept the explicit native preview task when the launcher omits QUICKDRAW.
+    // Stay out of payment, transit and deep-link launches.
+    fun isPreviewTask(top: ComponentName?, intent: Intent): Boolean {
+        if (top?.packageName != WALLET || paymentExtras.any(intent::hasExtra)) return false
+        return intent.action == QUICKDRAW || (intent.action == null && intent.data == null &&
+            top.className == PRESENTATION && intent.component == top && intent.extras?.isEmpty != false)
     }
 
     private fun bindVerified(loader: ClassLoader, spec: Spec) {

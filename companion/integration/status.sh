@@ -59,11 +59,7 @@ else
     fi
     auto_status=''
     if [ "$auto" = 1 ]; then
-        auto_dump=$(dumpsys -t 10 package com.google.android.projection.gearhead 2>/dev/null) || auto_dump=''
-        auto_dump=$(printf '%s\n' "$auto_dump" | sed '/^[[:space:]]*Hidden system packages:/,$d')
-        auto_flags=$(printf '%s\n' "$auto_dump" | grep -m 1 '^[[:space:]]*flags=\[')
-        auto_pflags=$(printf '%s\n' "$auto_dump" | grep -m 1 '^[[:space:]]*privateFlags=\[')
-        auto_ver=$(printf '%s\n' "$auto_dump" | sed -n 's/^[[:space:]]*versionName=//p' | head -n 1)
+        read_auto_package || auto_ver=''
         case "$auto_ver" in
             '')
                 if [ "$is_zh" = 1 ]; then auto_status=' | ⏳Android Auto状态未知'

@@ -23,6 +23,8 @@ data class CoogleState(
     val connected: Boolean? = null,
     val readFailed: Boolean = false,
     val features: Map<String, Boolean> = emptyMap(),
+    // Display in-flight values without publishing them to the persisted feature cache.
+    val pendingChanges: Map<String, Boolean> = emptyMap(),
     val grantedScopes: Set<String>? = null,
     val busy: Boolean = false,
     val restarting: Boolean = false,
@@ -44,9 +46,10 @@ data class CoogleState(
         R.string.pref_navigation_summary_need_companion else R.string.pref_navigation_summary
     private val companionReadyForFeatures: Boolean get() = companion == CompanionState.READY ||
         companion == CompanionState.PENDING || companion == CompanionState.MISMATCH || companion == CompanionState.UPDATE_AVAILABLE
-    val canInteract: Boolean get() = connected == true && !busy && !restarting && !scopePending
+    val controlsEnabled: Boolean get() = connected == true && !busy && !restarting
+    val canInteract: Boolean get() = controlsEnabled && !scopePending
     fun canChangeFeature(key: String, enabled: Boolean): Boolean =
-        canInteract &&
+        controlsEnabled &&
             (!FeaturePolicy.requiresCompanion(key) || !enabled || companionReadyForFeatures)
 
     @get:StringRes val heySummaryRes: Int get() = if (companion == CompanionState.UNKNOWN || companion == CompanionState.MISSING)
