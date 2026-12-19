@@ -50,6 +50,8 @@
     <string name="assistant_tap_to_view">Tap to view current selection</string>
     <string name="pref_hey_google_summary">Enable system-level Voice Match support</string>
     <string name="pref_hey_google_summary_need_companion">Enable system-level Voice Match; requires the companion module</string>
+    <string name="pref_signal_model_title">Hotword model operator adaptation</string>
+    <string name="pref_signal_model_summary">Rewrite Pcan operators to Signal*; turn off to pass through the stock model if ADSP crashes (reboot required)</string>
 
     <string name="group_assistant_search">Assistant &amp; search</string>
     <string name="group_other_features">Other features</string>

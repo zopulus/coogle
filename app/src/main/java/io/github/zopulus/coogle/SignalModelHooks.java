@@ -5,6 +5,10 @@ import java.lang.reflect.Method;
 final class SignalModelHooks {
     static void install(HookInstaller hooks, ClassLoader loader) {
         if (!FeatureConfig.enabled(FeaturePolicy.HEY_GOOGLE)) return;
+        if (!FeatureConfig.enabled(FeaturePolicy.SIGNAL_MODEL)) {
+            hooks.info("SIGNAL_MODEL SKIP disabled; passthrough original model");
+            return;
+        }
         try {
             Class<?> helper = Class.forName("com.android.server.soundtrigger.SoundTriggerHelper", false, loader);
             Class<?> model = Class.forName("android.hardware.soundtrigger.SoundTrigger$KeyphraseSoundModel", false, loader);
@@ -20,7 +24,8 @@ final class SignalModelHooks {
                     Class.forName("android.hardware.soundtrigger.IRecognitionStatusCallback", false, loader),
                     Class.forName("android.hardware.soundtrigger.SoundTrigger$RecognitionConfig", false, loader), boolean.class);
             hooks.install(start, chain -> {
-                if (!FeatureConfig.enabled(FeaturePolicy.HEY_GOOGLE)) return chain.proceed();
+                if (!FeatureConfig.enabled(FeaturePolicy.HEY_GOOGLE)
+                        || !FeatureConfig.enabled(FeaturePolicy.SIGNAL_MODEL)) return chain.proceed();
                 Object source = chain.getArg(1);
                 Object replacement = null;
                 if (Integer.valueOf(101).equals(chain.getArg(0)) && source != null) {
