@@ -12,6 +12,7 @@ public final class FeatureScopes {
     public static List<String> required(String feature) {
         return switch (feature) {
             case FeaturePolicy.HEY_GOOGLE -> List.of("system", GOOGLE);
+            case FeaturePolicy.SIGNAL_MODEL -> List.of("system");
             case FeaturePolicy.ANDROID_AUTO -> List.of(WIRELESS_SETTINGS);
             case FeaturePolicy.NAVIGATION -> List.of("system", "com.android.systemui", "com.android.settings", "com.android.launcher", GOOGLE);
             case FeaturePolicy.SEARCH_BAR -> List.of("system", "com.android.launcher");

@@ -113,6 +113,18 @@ has_enrollment() {
         [ -s "$MODDIR/$file" ] && [ -f "$MODDIR/$file" ] && [ ! -L "$MODDIR/$file" ] || return 1
     done
 }
+# Re-apply odm directory permissions and SELinux contexts after hey=0 -> hey=1 recreates them.
+restore_odm_labels() {
+    [ "$hey" = 1 ] && [ -e "$MODDIR/system/odm/etc/resourcemanager.xml" ] || return 0
+    chmod 0755 "$MODDIR/system/odm" "$MODDIR/system/odm/etc" &&
+        chmod 0644 "$MODDIR/system/odm/etc/resourcemanager.xml" || return 1
+    local bb=/data/adb/ksu/bin/busybox
+    [ -x "$bb" ] || bb=$(command -v busybox 2>/dev/null)
+    [ -x "$bb" ] || return 0
+    for relative in odm odm/etc odm/etc/resourcemanager.xml; do
+        [ -e "/$relative" ] && "$bb" chcon --reference="/$relative" "$MODDIR/system/$relative" 2>/dev/null || true
+    done
+}
 apply_features() {
     changed=0
     select_payload 1 system/priv-app/GoogleQuickSearchBox || return 1
@@ -140,4 +152,5 @@ apply_features() {
         find "$MODDIR/system" -depth -type d -empty -exec rmdir '{}' \; 2>/dev/null
         mkdir -p "$MODDIR/system"
     fi
+    restore_odm_labels || return 1
 }

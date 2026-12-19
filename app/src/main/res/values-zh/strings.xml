@@ -50,6 +50,8 @@
     <string name="assistant_tap_to_view">点击查看当前选择</string>
     <string name="pref_hey_google_summary">补全系统级 Voice Match 功能</string>
     <string name="pref_hey_google_summary_need_companion">补全系统级 Voice Match 功能，需先安装附属模块</string>
+    <string name="pref_signal_model_title">热词模型算子适配</string>
+    <string name="pref_signal_model_summary">将 Pcan 等算子改写为 Signal*；若固件原生使用短算子名或 ADSP 崩溃请关闭（需重启）</string>
 
     <string name="group_assistant_search">助理与搜索</string>
     <string name="group_other_features">其他功能</string>

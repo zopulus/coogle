@@ -1097,6 +1097,12 @@ private fun SettingsGroupBuilder.assistantSearchRows(
             "Hey Google", stringResource(state.heySummaryRes),
             state, onSetting, onHeyGoogleInfo)
     }
+    item(FeaturePolicy.SIGNAL_MODEL) { index, count ->
+        val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Settings else ControlIcons.SettingsSuggest
+        FeatureToggle(index, count, FeaturePolicy.SIGNAL_MODEL, icon,
+            stringResource(R.string.pref_signal_model_title), stringResource(R.string.pref_signal_model_summary),
+            state, onSetting)
+    }
     item(FeaturePolicy.NAVIGATION) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_navigation_coui) else ControlIcons.TouchApp
         FeatureToggle(index, count, FeaturePolicy.NAVIGATION, icon,

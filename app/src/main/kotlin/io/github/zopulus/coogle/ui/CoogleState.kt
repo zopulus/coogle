@@ -59,7 +59,8 @@ data class CoogleState(
         R.string.pref_android_auto_summary_need_companion else R.string.pref_android_auto_summary
 
     fun missingScopesFor(key: String): List<String> =
-        if (connected == true && features[key] == true && grantedScopes != null)
+        if (connected == true && features[key] == true && grantedScopes != null &&
+            (key != FeaturePolicy.SIGNAL_MODEL || features[FeaturePolicy.HEY_GOOGLE] == true))
             FeatureScopes.missing(key, grantedScopes)
         else emptyList()
 
@@ -90,6 +91,7 @@ data class CoogleState(
     companion object {
         private val featuresPageKeys = listOf(
             FeaturePolicy.HEY_GOOGLE,
+            FeaturePolicy.SIGNAL_MODEL,
             FeaturePolicy.NAVIGATION,
             FeaturePolicy.SEARCH_BAR,
             FeaturePolicy.LENS,
