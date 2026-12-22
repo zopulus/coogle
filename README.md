@@ -10,7 +10,7 @@
 - **Google 搜索框**：启用桌面底部 Google 搜索框。
 - **Google 钱包**：支持双击电源键呼出 Google 钱包卡片，需将 Google 钱包设置为默认付款应用。
 - **Android Auto**：通过附属模块按需将完整版 Android Auto 固化为特权系统应用，并补全车载投屏权限配置与「连接与共享」原生入口。
-- **实时字幕**：通过附属模块按需将用户安装的 Android System Intelligence 与 Private Compute Services 固化为特权系统应用，补全系统角色授权、音量条下方开关、控制中心磁贴及应用内谷歌实时字幕设置直达入口。
+- **实时字幕**：通过附属模块按需将用户安装的 Android System Intelligence 与 Private Compute Services 固化为特权系统应用，补全系统角色授权、音量条下方开关及控制中心磁贴。
 - **锁屏快捷入口**：补全 Google 数字助理（支持原生 Gemini 图标）、电子钱包、扫描二维码和家居控制。
 - **控制中心**：补全原生钱包、二维码扫描入口。
 - **移除 GMS 对国行的使用限制**：移除国行 GMS 限制标记。

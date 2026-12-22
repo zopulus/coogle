@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CoogleScreen(effectiveState(), uiStyle, ::changeSetting, ::grantMissingScopes,
-                ::openAssistant, ::openLiveCaptionSettings, ::changeIconVisibility,
+                ::openAssistant, ::changeIconVisibility,
                 {
                     state = state.copy(dialog = DialogKind.COMPANION, detectorSummary = null)
                     if (state.connected == true) checkCompanion()
@@ -419,30 +419,6 @@ class MainActivity : ComponentActivity() {
 
     private fun openAssistant() {
         runCatching { AssistantSelection.open(this) }.onFailure { error(getString(R.string.err_open_assistant_failed)) }
-    }
-
-    private fun openLiveCaptionSettings() {
-        val candidates = listOf(
-            Intent("com.android.settings.action.live_caption").setPackage("com.google.android.as"),
-            Intent().setClassName(
-                "com.google.android.as",
-                "com.google.android.apps.miphone.aiai.captions.settingsui.settingsactivity.CaptionsSettingsActivity",
-            ),
-            Intent().setClassName(
-                "com.google.android.as",
-                "com.google.android.apps.miphone.aiai.captions.CaptionsSettingsActivity",
-            ),
-        )
-        for (intent in candidates) {
-            if (runCatching { startActivity(intent) }.isSuccess) return
-        }
-        val asiInstalled = runCatching {
-            packageManager.getPackageInfo("com.google.android.as", 0)
-        }.isSuccess
-        error(getString(
-            if (asiInstalled) R.string.err_open_live_caption_settings
-            else R.string.err_live_caption_asi_not_installed
-        ))
     }
 
     private fun iconHidden() = packageManager.getComponentEnabledSetting(ComponentName(this, "$packageName.Launcher")) ==

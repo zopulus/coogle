@@ -65,7 +65,6 @@
     <string name="pref_live_caption_title">Live Caption</string>
     <string name="pref_live_caption_summary">Restore Volume panel and Quick Settings Live Caption toggles</string>
     <string name="pref_live_caption_summary_need_companion">Restore Volume panel and Quick Settings toggles; requires companion</string>
-    <string name="pref_live_caption_settings_entry">Google Live Caption settings</string>
     <string name="pref_quick_entries_title">Lock screen &amp; Quick Settings</string>
     <string name="pref_quick_entries_summary">Restore native lock screen shortcuts and Quick Settings tiles</string>
     <string name="pref_gms_title">Remove GMS restrictions</string>
@@ -151,7 +150,6 @@
     <string name="err_live_caption_query">Could not read Live Caption component packages. Wait for installation or updates to finish and try again.</string>
     <string name="err_live_caption_stage">Could not copy or verify Live Caption component files. Check free storage and reinstall the companion if needed.</string>
     <string name="err_live_caption_update">Update the companion and restart your device before enabling Live Caption.</string>
-    <string name="err_open_live_caption_settings">Unable to open Google Live Caption settings. Make sure Live Caption is enabled and your device has been rebooted.</string>
     <string name="err_companion_write">Could not save companion settings. Check free storage and write access to the module directory.</string>
 
     <string name="err_scope_request_incomplete">Scope request was not completed. Select the required apps manually in LSPosed and try again.</string>
