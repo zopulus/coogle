@@ -1,19 +1,21 @@
 #!/system/bin/sh
-# Hey Google and Android Auto are mirrored from the APK switches; Google/translation support stays on.
+# Hey Google, Android Auto and Live Caption are mirrored from the APK switches; Google systemization stays on.
 # Configuration is parsed as data, never sourced as root shell code.
 load_features() {
     hey=0
     auto=0
+    caption=0
     [ -f "$1" ] || return 0
     while IFS= read -r line; do
         case "$line" in
             hey=0) hey=0 ;; hey=1) hey=1 ;;
             auto=0) auto=0 ;; auto=1) auto=1 ;;
+            caption=0) caption=0 ;; caption=1) caption=1 ;;
         esac
     done < "$1"
 }
 save_features() {
-    printf 'hey=%s\nauto=%s\n' "$hey" "$auto" > "$1.tmp" && chmod 0600 "$1.tmp" && mv -f "$1.tmp" "$1"
+    printf 'hey=%s\nauto=%s\ncaption=%s\n' "$hey" "$auto" "$caption" > "$1.tmp" && chmod 0600 "$1.tmp" && mv -f "$1.tmp" "$1"
 }
 
 # Called before mounts, or on the new module directory during installation.
@@ -30,10 +32,10 @@ select_payload() {
 }
 # Keep package dumps off argv. Android sh uses an external printf.
 # Consume the full stream so pipefail can detect a failed package query.
-read_auto_package() {
-    auto_ver='' auto_flags='' auto_pflags=''
-    auto_info=$(set -o pipefail
-        dumpsys -t 10 package com.google.android.projection.gearhead 2>/dev/null |
+read_pkg_dump() {
+    pkg_ver='' pkg_flags='' pkg_pflags=''
+    pkg_info=$(set -o pipefail
+        dumpsys -t 10 package "$1" 2>/dev/null |
             sed -n '
                 /^[[:space:]]*Hidden system packages:/,$d
                 /^[[:space:]]*versionName=/p
@@ -44,14 +46,43 @@ read_auto_package() {
     ) || return 1
     while read -r field; do
         case "$field" in
-            versionName=*) auto_ver=${field#versionName=} ;;
-            flags=\[*) auto_flags=$field ;;
-            privateFlags=\[*) auto_pflags=$field ;;
+            versionName=*) pkg_ver=${field#versionName=} ;;
+            flags=\[*) pkg_flags=$field ;;
+            privateFlags=\[*) pkg_pflags=$field ;;
         esac
     done <<EOF
-$auto_info
+$pkg_info
 EOF
-    [ -n "$auto_ver" ]
+    [ -n "$pkg_ver" ]
+}
+copy_apk_list() {
+    local dest_dir="$1" apk_list="$2" has_base=0 line apk base_name
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        case "$line" in
+            package:*) apk=${line#package:} ;;
+            *) return 1 ;;
+        esac
+        [ -s "$apk" ] || return 1
+        base_name=${apk##*/}
+        case "$base_name" in
+            split_*.apk) ;;
+            *.apk) has_base=1 ;;
+            *) return 1 ;;
+        esac
+        cp -f "$apk" "$dest_dir/$base_name" && chmod 0644 "$dest_dir/$base_name" || return 1
+    done <<EOF
+$apk_list
+EOF
+    [ "$has_base" = 1 ]
+}
+emit_requested_permissions() {
+    sed -nE '/^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/ {
+        s/:.*$//
+        s/^[[:space:]]*//
+        s/[[:space:]]*$//
+        /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/p
+    }'
 }
 # Record source sizes once. Boots only need stat, not a full read of each APK.
 apk_manifest() {
@@ -95,6 +126,75 @@ has_auto_payload() {
         [ -s "$1/system/etc/sysconfig/coogle-auto.xml" ] &&
         has_apk_set "$1/system/priv-app/AndroidAuto" "$2"
 }
+# Pairs of staged and final paths. Old values remain recoverable until all
+# payloads and manifests have been published. Never discard a failed undo.
+publish_group() {
+    local work="$1" new dest old index=0 total failed=0
+    shift
+    total=$#
+    [ "$total" -gt 0 ] && [ $((total%2)) = 0 ] || return 1
+    for new in "$@"; do
+        index=$((index+1))
+        [ $((index%2)) = 1 ] || continue
+        [ -e "$new" ] || return 1
+    done
+    index=0
+    while [ "$index" -lt "$total" ]; do
+        new=$1 dest=$2
+        old="$work/previous-$index"
+        if [ -e "$dest" ]; then
+            mv "$dest" "$old" || break
+        fi
+        mv "$new" "$dest" || break
+        shift 2
+        set -- "$@" "$new" "$dest"
+        index=$((index+2))
+    done
+    if [ "$index" = "$total" ]; then
+        rm -rf "$work"
+        return 0
+    fi
+    if [ -e "$old" ]; then mv "$old" "$dest" || failed=1; fi
+    shift $((total-index))
+    index=0
+    while [ "$#" -gt 0 ]; do
+        new=$1 dest=$2
+        old="$work/previous-$index"
+        if mv "$dest" "$new"; then
+            if [ -e "$old" ]; then mv "$old" "$dest" || failed=1; fi
+        else
+            failed=1
+        fi
+        shift 2
+        index=$((index+2))
+    done
+    [ "$failed" = 1 ] || rm -rf "$work"
+    return 1
+}
+caption_hashes() {
+    local apk digest values=''
+    for apk in "$1"/*.apk; do
+        [ -f "$apk" ] && [ ! -L "$apk" ] || return 1
+        digest=$(sha256sum "$apk") || return 1
+        values="$values${digest%% *}
+"
+    done
+    printf '%s' "$values" | LC_ALL=C sort | paste -sd, -
+}
+caption_matches() {
+    local expected="$2" asi pcs
+    [ -n "$expected" ] || return 1
+    asi=$(caption_hashes "$1/AndroidSystemIntelligence") &&
+        pcs=$(caption_hashes "$1/PrivateComputeServices") &&
+        [ -n "$asi" ] && [ -n "$pcs" ] && [ "$asi:$pcs" = "$expected" ]
+}
+has_caption_payload() {
+    [ -s "${2%/*}/caption-proof" ] &&
+        [ -s "$1/system/etc/permissions/privapp-permissions-coogle-caption.xml" ] &&
+        [ -s "$1/system/etc/sysconfig/coogle-caption.xml" ] &&
+        has_apk_set "$1/system/priv-app/AndroidSystemIntelligence" "$2" &&
+        has_apk_set "$1/system/priv-app/PrivateComputeServices" "$3"
+}
 # Finish any interrupted moves before checking the complete group. Missing
 # optional groups stay parked without changing the user's requested switches.
 select_group() {
@@ -113,6 +213,30 @@ has_enrollment() {
         [ -s "$MODDIR/$file" ] && [ -f "$MODDIR/$file" ] && [ ! -L "$MODDIR/$file" ] || return 1
     done
 }
+signal_fingerprint() {
+    local vendor build
+    vendor=$(getprop ro.vendor.build.fingerprint 2>/dev/null)
+    build=$(getprop ro.build.fingerprint 2>/dev/null)
+    [ -n "$1$vendor$build" ] && printf 'v2:%s:%s:%s\n' "$1" "$vendor" "$build"
+}
+restore_odm_labels() {
+    local bb relative ctx target
+    chmod 0755 "$MODDIR/system/odm" "$MODDIR/system/odm/etc" &&
+        chmod 0644 "$MODDIR/system/odm/etc/resourcemanager.xml" || return 1
+    for relative in odm odm/etc odm/etc/resourcemanager.xml; do
+        target="$MODDIR/system/$relative"
+        ctx=$(/system/bin/stat -c %C "/$relative" 2>/dev/null) || return 1
+        case "$ctx" in u:object_r:*:*) ;; *) return 1 ;; esac
+        [ "$(/system/bin/stat -c %C "$target" 2>/dev/null)" != "$ctx" ] || continue
+        for bb in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox; do
+            [ -x "$bb" ] && "$bb" chcon --reference="/$relative" "$target" 2>/dev/null && break
+        done
+        if [ "$(/system/bin/stat -c %C "$target" 2>/dev/null)" != "$ctx" ]; then
+            /system/bin/chcon "$ctx" "$target" || return 1
+            [ "$(/system/bin/stat -c %C "$target" 2>/dev/null)" = "$ctx" ] || return 1
+        fi
+    done
+}
 apply_features() {
     changed=0
     select_payload 1 system/priv-app/GoogleQuickSearchBox || return 1
@@ -126,6 +250,18 @@ apply_features() {
         hey=0
         select_group 0 "$@" || return 1
     fi
+    if [ "$hey" = 1 ] && [ -f "$MODDIR/system/odm/etc/resourcemanager.xml" ]; then
+        if restore_odm_labels; then
+            if [ "$(cat "$MODDIR/audio-state" 2>/dev/null)" = label-failed ]; then
+                printf 'prepared\n' > "$MODDIR/audio-state"
+            fi
+        else
+            select_payload 0 system/odm/etc/resourcemanager.xml || return 1
+            rmdir "$MODDIR/system/odm/etc" "$MODDIR/system/odm" 2>/dev/null
+            rm -f "$MODDIR/audio-fingerprint"
+            printf 'label-failed\n' > "$MODDIR/audio-state"
+        fi
+    fi
     set -- system/priv-app/AndroidAuto \
         system/etc/permissions/privapp-permissions-coogle-auto.xml \
         system/etc/sysconfig/coogle-auto.xml
@@ -134,7 +270,15 @@ apply_features() {
         auto=0
         select_group 0 "$@" || return 1
     fi
-    select_payload 1 system/product/overlay/CoogleContextualSearch || return 1
+    set -- system/priv-app/AndroidSystemIntelligence \
+        system/priv-app/PrivateComputeServices \
+        system/etc/permissions/privapp-permissions-coogle-caption.xml \
+        system/etc/sysconfig/coogle-caption.xml
+    select_group "$caption" "$@" || return 1
+    if [ "$caption" = 1 ] && ! has_caption_payload "$MODDIR" "$MODDIR/asi-staged-info" "$MODDIR/pcs-staged-info"; then
+        caption=0
+        select_group 0 "$@" || return 1
+    fi
     # Remove empty mount directories; never remove other payloads or symlinks.
     if [ "$changed" = 1 ]; then
         find "$MODDIR/system" -depth -type d -empty -exec rmdir '{}' \; 2>/dev/null

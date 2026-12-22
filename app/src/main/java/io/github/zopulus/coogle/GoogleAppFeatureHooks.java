@@ -8,6 +8,7 @@ final class GoogleAppFeatureHooks {
     private static final String CAMERA_INTEGRATION = "com.google.lens.feature.CAMERA_INTEGRATION";
     private static final String IMAGE_INTEGRATION = "com.google.lens.feature.IMAGE_INTEGRATION";
     private static final String GEMINI_POWER_MENU = "com.google.android.feature.GEMINI_POWER_MENU";
+    private static final String CONTEXTUAL_SEARCH_LIVE_TRANSLATE = "com.google.android.feature.CONTEXTUAL_SEARCH_LIVE_TRANSLATE";
     private static final String CAMERA_PROPERTY = "ro.com.google.lens.oem_camera_package";
     private static final String IMAGE_PROPERTY = "ro.com.google.lens.oem_image_package";
     private static final String CAMERA = "com.oplus.camera";
@@ -29,7 +30,7 @@ final class GoogleAppFeatureHooks {
                     boolean enabled = name != null && switch (name) {
                         case CAMERA_INTEGRATION -> lensProcess && cameraIntegrationEnabled();
                         case IMAGE_INTEGRATION -> lensProcess && FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS);
-                        case GEMINI_POWER_MENU -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION);
+                        case GEMINI_POWER_MENU, CONTEXTUAL_SEARCH_LIVE_TRANSLATE -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION);
                         default -> false;
                     };
                     if (enabled && (!versioned || (int) chain.getArg(1) <= 0)) return true;

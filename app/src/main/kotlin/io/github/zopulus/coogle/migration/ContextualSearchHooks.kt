@@ -9,6 +9,7 @@ import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.AssistantFeatureHooks.hookContextualSearchSystemFeature
 import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_APP_PACKAGE
+import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_UI_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.findSystemContext
 import io.github.zopulus.coogle.migration.AssistantRuntime.installedHooks
@@ -16,18 +17,18 @@ import io.github.zopulus.coogle.migration.AssistantRuntime.log
 import io.github.zopulus.coogle.migration.AssistantRuntime.systemContext
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 
 internal object ContextualSearchHooks {
-    fun hookContextualSearch(packageName: String, classLoader: ClassLoader) {
-        if (isCircleFeatureEnabled()) {
-            hookContextualSearchSystemFeature(packageName, classLoader)
-        }
+    fun hookContextualSearch(classLoader: ClassLoader) {
+        hookContextualSearchSystemFeature(SYSTEM_PACKAGE, classLoader)
         if (contextualSearchConfigId == null) {
             contextualSearchConfigId = findContextualSearchConfigId(classLoader)
         }
 
         XposedHelpers.findClassIfExists("com.android.server.SystemServer", classLoader)?.let { cls ->
-            val key = "$packageName:contextual-search-config:${cls.name}"
+            val key = "$SYSTEM_PACKAGE:contextual-search-config:${cls.name}"
             if (!installedHooks.add(key)) return@let
             runCatching {
                 val method = XposedHelpers.findMethodExact(
@@ -55,6 +56,63 @@ internal object ContextualSearchHooks {
             hookContextualSearchService(cls)
             cls.declaredClasses.forEach(::hookContextualSearchService)
         }
+
+        hookMediaProjectionRecordingOverlay(classLoader)
+    }
+
+    private fun hookMediaProjectionRecordingOverlay(classLoader: ClassLoader) {
+        val cls = XposedHelpers.findClassIfExists(
+            "com.android.server.media.projection.MediaProjectionManagerService\$MediaProjection",
+            classLoader,
+        ) ?: return
+        val key = "$SYSTEM_PACKAGE:contextual-recording-overlay:${cls.name}"
+        if (!installedHooks.add(key)) return
+        runCatching {
+            val method = XposedHelpers.findMethodExact(
+                cls,
+                "setRecordingOverlay",
+                arrayOf(java.lang.Boolean.TYPE),
+            )
+            val packageNameField = XposedHelpers.findField(cls, "packageName").also {
+                require(it.type == String::class.java)
+            }
+            val isRecordingOverlayField = XposedHelpers.findField(cls, "mIsRecordingOverlay").also {
+                require(it.type == java.lang.Boolean.TYPE)
+            }
+            val recordingOverlayFlagMethod = resolveRecordingOverlayFlagMethod(classLoader)
+            XposedBridge.hookInterceptor(method) { chain ->
+                val result = chain.proceed()
+                if (isCircleFeatureEnabled() && isRecordingOverlayFlagEnabled(recordingOverlayFlagMethod)) {
+                    val projection = chain.thisObject
+                    if (projection != null && packageNameField.get(projection) == GOOGLE_APP_PACKAGE) {
+                        isRecordingOverlayField.setBoolean(projection, chain.getArg(0) as Boolean)
+                    }
+                }
+                result
+            }
+        }.onFailure {
+            installedHooks.remove(key)
+            log("Failed to hook MediaProjection recording overlay", it)
+        }
+    }
+
+    private fun resolveRecordingOverlayFlagMethod(classLoader: ClassLoader): Method? {
+        return sequenceOf(
+            "com.android.internal.hidden_from_bootclasspath.com.android.media.projection.flags.Flags",
+            "com.android.media.projection.flags.Flags",
+        ).firstNotNullOfOrNull { className ->
+            val flagsClass = XposedHelpers.findClassIfExists(className, classLoader) ?: return@firstNotNullOfOrNull null
+            runCatching {
+                flagsClass.getDeclaredMethod("recordingOverlay").takeIf {
+                    Modifier.isStatic(it.modifiers) && it.returnType == java.lang.Boolean.TYPE
+                }?.apply { isAccessible = true }
+            }.getOrNull()
+        }
+    }
+
+    private fun isRecordingOverlayFlagEnabled(flagMethod: Method?): Boolean {
+        flagMethod ?: return false
+        return runCatching { flagMethod.invoke(null) == true }.getOrDefault(false)
     }
 
     private fun hookContextualSearchService(cls: Class<*>) {

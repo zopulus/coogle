@@ -7,6 +7,7 @@ import io.github.zopulus.coogle.migration.compat.ModernHookBridge as XposedBridg
 import io.github.zopulus.coogle.migration.compat.ModernReflect as XposedHelpers
 import io.github.zopulus.coogle.migration.AssistantRuntime.SYSTEM_PACKAGE
 import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_ASSISTANT_APP_FEATURE
+import io.github.zopulus.coogle.migration.AssistantRuntime.CONTEXTUAL_SEARCH_LIVE_TRANSLATE_FEATURE
 import io.github.zopulus.coogle.migration.AssistantRuntime.CONTEXTUAL_SEARCH_SYSTEM_FEATURE
 import io.github.zopulus.coogle.migration.AssistantRuntime.BREENO_SPEECH_FEATURE
 import io.github.zopulus.coogle.migration.AssistantRuntime.log
@@ -123,7 +124,7 @@ internal object AssistantFeatureHooks {
                                 maskCnGmsInSystemServer &&
                                     (name == "cn.google.services" ||
                                         name == "com.google.android.feature.services_updater") -> false
-                                name == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
+                                isContextualSearchFeature(name) &&
                                     (!versioned || (chain.getArg(1) as? Int ?: 0) <= 0) &&
                                     FeatureConfig.enabled(FeaturePolicy.NAVIGATION) -> true
                                 else -> chain.proceed()
@@ -168,7 +169,7 @@ internal object AssistantFeatureHooks {
                     .forEach { method ->
                         val versioned = method.parameterCount >= 2
                         XposedBridge.hookInterceptor(method) { chain ->
-                            if (chain.getArg(0) == CONTEXTUAL_SEARCH_SYSTEM_FEATURE &&
+                            if (isContextualSearchFeature(chain.getArg(0)) &&
                                 (!versioned || (chain.getArg(1) as? Int ?: 0) <= 0) &&
                                 FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) true
                             else chain.proceed()
@@ -180,6 +181,9 @@ internal object AssistantFeatureHooks {
             log("Failed to expose contextual-search system feature in android.app.ApplicationPackageManager", it)
         }
     }
+    private fun isContextualSearchFeature(name: Any?): Boolean =
+        name == CONTEXTUAL_SEARCH_SYSTEM_FEATURE || name == CONTEXTUAL_SEARCH_LIVE_TRANSLATE_FEATURE
+
     fun resolveStaticBooleanField(cls: Class<*>, fieldName: String): Field? =
         runCatching {
             cls.getDeclaredField(fieldName).apply {

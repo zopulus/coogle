@@ -73,8 +73,9 @@ internal object AssistantHooker {
     }
     private fun retrySystemHooks(packageName: String, classLoader: ClassLoader) {
         if (FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) {
-            hookContextualSearch(packageName, classLoader)
+            hookContextualSearch(classLoader)
         }
+        LiveCaptionHooks.hookSystemServer(classLoader)
         hookNativeAssistantFeatureRoute(packageName, classLoader)
         hookNativePowerLongPress(packageName, classLoader)
         hookVoiceInteractionServiceRepair(packageName, classLoader)

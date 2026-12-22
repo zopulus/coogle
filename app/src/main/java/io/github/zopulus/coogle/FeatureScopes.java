@@ -13,6 +13,7 @@ public final class FeatureScopes {
         return switch (feature) {
             case FeaturePolicy.HEY_GOOGLE -> List.of("system", GOOGLE);
             case FeaturePolicy.ANDROID_AUTO -> List.of(WIRELESS_SETTINGS);
+            case FeaturePolicy.LIVE_CAPTION -> List.of("system", "com.android.systemui");
             case FeaturePolicy.NAVIGATION -> List.of("system", "com.android.systemui", "com.android.settings", "com.android.launcher", GOOGLE);
             case FeaturePolicy.SEARCH_BAR -> List.of("system", "com.android.launcher");
             case FeaturePolicy.GOOGLE_ENTRY -> List.of("com.android.settings");

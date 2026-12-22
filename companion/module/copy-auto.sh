@@ -14,9 +14,11 @@ prepare_android_auto() {
         packages=$(cmd package list packages "$AUTO_PACKAGE" 2>/dev/null) || return 3
         [ -z "$packages" ] || return 3
     fi
-    auto_ver=''
+    auto_ver='' auto_info=''
     if [ -n "$apks" ]; then
-        read_auto_package || return 3
+        read_pkg_dump "$AUTO_PACKAGE" || return 3
+        auto_ver=$pkg_ver
+        auto_info=$pkg_info
     fi
     case "$auto_ver" in ''|*-stub*)
         [ "$require_installed" != 1 ] || return 2
@@ -51,30 +53,13 @@ EOF
     if [ -d "$target_root/system/priv-app/AndroidAuto" ]; then dest_base="$target_root"; fi
 
     stage="$target_root/.auto-stage"
-    rm -rf "$stage" && mkdir -p "$stage/AndroidAuto" "$stage/permissions" "$stage/sysconfig" || return 1
+    [ ! -e "$stage" ] || return 1
+    mkdir -p "$stage/AndroidAuto" "$stage/permissions" "$stage/sysconfig" || { rm -rf "$stage"; return 1; }
 
-    has_base=0
-    while IFS= read -r line; do
-        [ -n "$line" ] || continue
-        case "$line" in
-            package:*) apk=${line#package:} ;;
-            *) rm -rf "$stage"; return 1 ;;
-        esac
-        [ -s "$apk" ] || { rm -rf "$stage"; return 1; }
-        base_name=${apk##*/}
-        case "$base_name" in
-            split_*.apk) ;;
-            *.apk) has_base=1 ;;
-            *) rm -rf "$stage"; return 1 ;;
-        esac
-        cp -f "$apk" "$stage/AndroidAuto/$base_name" && chmod 0644 "$stage/AndroidAuto/$base_name" || {
-            rm -rf "$stage"
-            return 1
-        }
-    done <<EOF
-$apks
-EOF
-    [ "$has_base" = 1 ] || { rm -rf "$stage"; return 1; }
+    copy_apk_list "$stage/AndroidAuto" "$apks" || {
+        rm -rf "$stage"
+        return 1
+    }
 
     perm_file="$stage/permissions/privapp-permissions-coogle-auto.xml"
     {
@@ -122,12 +107,7 @@ android.permission.UWB_PRIVILEGED
 android.permission.WIFI_UPDATE_USABILITY_STATS_SCORE
 android.permission.WRITE_SECURE_SETTINGS
 BASELINE
-            sed -nE '/^[[:space:]]*requested permissions:/,/^[[:space:]]*[a-zA-Z0-9_ -]*permissions:/ {
-                s/:.*$//
-                s/^[[:space:]]*//
-                s/[[:space:]]*$//
-                /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/p
-            }' <<EOF
+            emit_requested_permissions <<EOF
 $auto_info
 EOF
         } | sort -u | while IFS= read -r perm; do
@@ -160,20 +140,7 @@ EOF
     local sys="$dest_base/system/etc/sysconfig/coogle-auto.xml"
     mkdir -p "$dest_base/system/priv-app" "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" &&
         chmod 0755 "$dest_base/system" "$dest_base/system/priv-app" "$dest_base/system/etc" \
-            "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" || return 1
-    if { [ ! -e "$app" ] || mv "$app" "$stage/old-app"; } &&
-       { [ ! -e "$perm" ] || mv "$perm" "$stage/old-perm"; } &&
-       { [ ! -e "$sys" ] || mv "$sys" "$stage/old-sys"; } &&
-       mv "$stage/AndroidAuto" "$app" && mv "$perm_file" "$perm" && mv "$sysconfig_file" "$sys" &&
-       [ ! -d "$manifest" ] && mv -f "$stage/info" "$manifest"; then
-        rm -rf "$stage"
-        return 0
-    fi
-    [ -e "$stage/AndroidAuto" ] || mv "$app" "$stage/AndroidAuto"
-    [ -e "$perm_file" ] || mv "$perm" "$perm_file"
-    [ -e "$sysconfig_file" ] || mv "$sys" "$sysconfig_file"
-    [ ! -e "$stage/old-app" ] || mv "$stage/old-app" "$app"
-    [ ! -e "$stage/old-perm" ] || mv "$stage/old-perm" "$perm"
-    [ ! -e "$stage/old-sys" ] || mv "$stage/old-sys" "$sys"
-    return 1
+            "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" || { rm -rf "$stage"; return 1; }
+    publish_group "$stage" "$stage/AndroidAuto" "$app" \
+        "$perm_file" "$perm" "$sysconfig_file" "$sys" "$stage/info" "$manifest"
 }

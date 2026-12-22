@@ -10,6 +10,7 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +77,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,6 +85,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -99,6 +104,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Card as CouiCard
 import io.github.suqi8.coui.kmp.basic.CardListGroup
@@ -203,6 +209,7 @@ fun CoogleScreen(
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onLiveCaptionSettings: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
@@ -257,6 +264,7 @@ fun CoogleScreen(
                                 onSetting = onSetting,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
+                                onLiveCaptionSettings = onLiveCaptionSettings,
                                 onIconVisibility = onIconVisibility,
                                 onCompanion = onCompanion,
                                 onInfo = onInfo,
@@ -272,6 +280,7 @@ fun CoogleScreen(
                                 onSetting = onSetting,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
+                                onLiveCaptionSettings = onLiveCaptionSettings,
                                 onIconVisibility = onIconVisibility,
                                 onCompanion = onCompanion,
                                 onInfo = onInfo,
@@ -338,6 +347,7 @@ private fun CouiCoogleApp(
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onLiveCaptionSettings: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
@@ -403,6 +413,8 @@ private fun CouiCoogleApp(
                                 bottomBarPadding = bottomBarPadding,
                                 onSetting = onSetting,
                                 onHeyGoogleInfo = { onInfo(DialogKind.HEY_GOOGLE_INFO) },
+                                onLiveCaptionInfo = { onInfo(DialogKind.LIVE_CAPTION_INFO) },
+                                onLiveCaptionSettings = onLiveCaptionSettings,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onRestart = onRestart,
                             )
@@ -673,6 +685,8 @@ private fun CouiFeaturesTab(
     bottomBarPadding: PaddingValues,
     onSetting: (String, Boolean) -> Unit,
     onHeyGoogleInfo: () -> Unit,
+    onLiveCaptionInfo: () -> Unit,
+    onLiveCaptionSettings: () -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onRestart: () -> Unit,
 ) {
@@ -704,7 +718,7 @@ private fun CouiFeaturesTab(
                 lensRows(state, onSetting)
             }
             couiGroup("group_other_features", R.string.group_other_features, horizontalPadding) {
-                otherFeatureRows(state, onSetting)
+                otherFeatureRows(state, onSetting, onLiveCaptionInfo, onLiveCaptionSettings)
             }
         }
     }
@@ -773,6 +787,7 @@ private fun MaterialCoogleApp(
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onLiveCaptionSettings: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
@@ -859,6 +874,8 @@ private fun MaterialCoogleApp(
                         state = state,
                         onSetting = onSetting,
                         onHeyGoogleInfo = { onInfo(DialogKind.HEY_GOOGLE_INFO) },
+                        onLiveCaptionInfo = { onInfo(DialogKind.LIVE_CAPTION_INFO) },
+                        onLiveCaptionSettings = onLiveCaptionSettings,
                         onGrantMissingScopes = onGrantMissingScopes,
                     )
                     MainTab.SETTINGS -> MaterialSettingsTab(
@@ -1024,6 +1041,8 @@ private fun MaterialFeaturesTab(
     state: CoogleState,
     onSetting: (String, Boolean) -> Unit,
     onHeyGoogleInfo: () -> Unit,
+    onLiveCaptionInfo: () -> Unit,
+    onLiveCaptionSettings: () -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
 ) {
     val canGrant = state.canInteract
@@ -1053,7 +1072,7 @@ private fun MaterialFeaturesTab(
             lensRows(state, onSetting)
         }
         MaterialGroup(stringResource(R.string.group_other_features)) {
-            otherFeatureRows(state, onSetting)
+            otherFeatureRows(state, onSetting, onLiveCaptionInfo, onLiveCaptionSettings)
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -1100,7 +1119,7 @@ private fun SettingsGroupBuilder.assistantSearchRows(
     item(FeaturePolicy.NAVIGATION) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_navigation_coui) else ControlIcons.TouchApp
         FeatureToggle(index, count, FeaturePolicy.NAVIGATION, icon,
-            stringResource(R.string.pref_navigation_title), stringResource(state.navigationSummaryRes),
+            stringResource(R.string.pref_navigation_title), stringResource(R.string.pref_navigation_summary),
             state, onSetting)
     }
     item(FeaturePolicy.SEARCH_BAR) { index, count ->
@@ -1136,6 +1155,8 @@ private fun SettingsGroupBuilder.lensRows(
 private fun SettingsGroupBuilder.otherFeatureRows(
     state: CoogleState,
     onSetting: (String, Boolean) -> Unit,
+    onLiveCaptionInfo: () -> Unit,
+    onLiveCaptionSettings: () -> Unit,
 ) {
     item(FeaturePolicy.WALLET) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_wallet_coui) else ControlIcons.AccountBalanceWallet
@@ -1148,6 +1169,9 @@ private fun SettingsGroupBuilder.otherFeatureRows(
         FeatureToggle(index, count, FeaturePolicy.ANDROID_AUTO, icon,
             stringResource(R.string.pref_android_auto_title), stringResource(state.autoSummaryRes),
             state, onSetting)
+    }
+    item(FeaturePolicy.LIVE_CAPTION) { index, count ->
+        LiveCaptionFeatureRow(index, count, state, onSetting, onLiveCaptionInfo, onLiveCaptionSettings)
     }
     item(FeaturePolicy.QUICK_ENTRIES) { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.GridView else ControlIcons.DashboardCustomize
@@ -1245,6 +1269,125 @@ internal fun companionSummaryText(state: CoogleState): String = when {
     state.companionChecking -> stringResource(R.string.companion_checking)
     state.companionError.isNotEmpty() -> stringResource(R.string.companion_check_failed, state.companionError)
     else -> stringResource(state.companion.summaryRes)
+}
+
+@Composable
+private fun LiveCaptionFeatureRow(
+    index: Int,
+    count: Int,
+    state: CoogleState,
+    onSetting: (String, Boolean) -> Unit,
+    onInfo: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val key = FeaturePolicy.LIVE_CAPTION
+    val title = stringResource(R.string.pref_live_caption_title)
+    val missing = state.missingScopesFor(key)
+    val summary = if (missing.isEmpty()) stringResource(state.captionSummaryRes)
+        else stringResource(R.string.summary_missing_scopes, formatScopeList(missing))
+    val settingsTitle = stringResource(R.string.pref_live_caption_settings_entry)
+    val pending = state.pendingChanges[key]
+    val checked = pending ?: state.features[key]
+    val saving = pending != null
+    val canChange = state.canChangeFeature(key, checked != true)
+    val entryEnabled = !state.busy && !state.restarting
+
+    if (LocalUiStyle.current == UiStyle.COUI) {
+        val colors = COUITheme.colorScheme
+        val layoutDirection = LocalLayoutDirection.current
+        val insideMargin = BasicComponentDefaults.InsideMargin
+        val startInset = insideMargin.calculateStartPadding(layoutDirection) + 24.dp + BasicComponentDefaults.StartActionSpacing
+        val endInset = insideMargin.calculateEndPadding(layoutDirection)
+        Column(Modifier.fillMaxWidth()) {
+            ToggleRow(
+                index = index,
+                count = count,
+                icon = ImageVector.vectorResource(R.drawable.ic_caption_coui),
+                title = title,
+                summary = summary,
+                checked = checked,
+                enabled = canChange,
+                onChange = { onSetting(key, it) },
+                saving = saving,
+                onInfo = onInfo,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = startInset, end = endInset, bottom = 14.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.fillSolid)
+                    .clickable(enabled = entryEnabled, role = Role.Button, onClick = onOpenSettings)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CouiText(
+                    text = settingsTitle,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 13.5.sp,
+                    color = if (entryEnabled) colors.labelPrimary else colors.disabledNeutral,
+                )
+                CouiIcon(
+                    ControlIcons.CouiChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = if (entryEnabled) colors.labelTertiary else colors.disabledNeutral,
+                )
+            }
+        }
+        return
+    }
+
+    val cardShape = ListItemDefaults.segmentedShapes(index, count).let {
+        if (count == 1) it.copy(shape = MaterialTheme.shapes.large) else it
+    }.shape
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surfaceBright,
+    ) {
+        Column {
+            ToggleRow(
+                index = index,
+                count = count,
+                icon = ControlIcons.ClosedCaption,
+                title = title,
+                summary = summary,
+                checked = checked,
+                enabled = canChange,
+                onChange = { onSetting(key, it) },
+                saving = saving,
+                onInfo = onInfo,
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(start = 56.dp, end = 16.dp, bottom = 12.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                enabled = entryEnabled,
+                onClick = onOpenSettings,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = settingsTitle,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (entryEnabled) 1f else 0.38f),
+                    )
+                    Icon(
+                        ControlIcons.KeyboardArrowRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (entryEnabled) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

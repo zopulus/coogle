@@ -17,27 +17,28 @@ def payload():
     files = {}
     # Only ship required payloads; fail immediately if any is missing.
     for name in (
-        'system/etc/permissions/coogle-live-translate.xml',
         'system/etc/sysconfig/coogle-hotword-library.xml',
         'system/framework/com.android.hotwordenrollment.common.util.jar',
-        'system/product/overlay/CoogleContextualSearch/CoogleContextualSearch.apk',
         'system/product/priv-app/CoogleEnrollmentXGoogle/HotwordEnrollmentXGoogleHEXAGON_WIDEBAND.apk',
         'system/product/priv-app/CoogleEnrollmentYGoogle/HotwordEnrollmentYGoogleHEXAGON_WIDEBAND.apk',
     ):
-        files[name] = (ROOT/'module'/name).read_bytes()
+        data = (ROOT/'module'/name).read_bytes()
+        files[name] = data.replace(b'\r\n', b'\n') if name.endswith('.xml') else data
     for name in ('patch-audio.awk', 'prepare-audio.sh', 'status.sh', 'hotword-status.awk'):
         path = ROOT/'integration'/name
         files[name] = path.read_bytes().replace(b'\r\n', b'\n')
-    for name in ('boot-completed.sh', 'setup.sh', 'uninstall.sh', 'features.sh', 'post-fs-data.sh', 'late-load.sh', 'native-translate.sh', 'copy-google.sh', 'copy-auto.sh', 'mount-google.sh'):
-        files[name] = (ROOT/'module'/name).read_bytes().replace(b'\r\n', b'\n')
+    for name in ('boot-completed.sh', 'setup.sh', 'uninstall.sh', 'features.sh', 'post-fs-data.sh', 'late-load.sh', 'copy-google.sh', 'copy-auto.sh', 'copy-caption.sh', 'mount-google.sh'):
+        data = (ROOT/'module'/name).read_bytes()
+        files[name] = data.replace(b'\r\n', b'\n')
     installer = '''#!/system/bin/sh
 . "$MODPATH/copy-google.sh"
 . "$MODPATH/copy-auto.sh"
+. "$MODPATH/copy-caption.sh"
 set_perm_recursive "$MODPATH/system" 0 0 0755 0644
 for script in boot-completed.sh setup.sh uninstall.sh prepare-audio.sh status.sh post-fs-data.sh late-load.sh; do
     set_perm "$MODPATH/$script" 0 0 0755
 done
-for script in features.sh native-translate.sh copy-google.sh copy-auto.sh mount-google.sh patch-audio.awk hotword-status.awk; do
+for script in features.sh copy-google.sh copy-auto.sh copy-caption.sh mount-google.sh patch-audio.awk hotword-status.awk; do
     set_perm "$MODPATH/$script" 0 0 0644
 done
 /system/bin/sh "$MODPATH/prepare-audio.sh"
@@ -48,13 +49,14 @@ fi
 if [ "$auto" = 1 ]; then
     prepare_android_auto "$MODPATH" 0 || abort "Cannot stage Android Auto components"
 fi
+if [ "$caption" = 1 ]; then
+    prepare_live_caption "$MODPATH" 0 || abort "Cannot stage Live Caption components"
+fi
 MODDIR=$MODPATH
 save_features "$MODPATH/features.conf" || abort "Cannot save component choices"
 apply_features || abort "Cannot prepare selected components"
 . "$MODPATH/mount-google.sh"
 prepare_google_mount "$MODPATH" || abort "Cannot prepare systemized app mount mode"
-. "$MODPATH/native-translate.sh"
-prepare_native_translation || abort "Cannot prepare native translation configuration"
 sys_locale=$(getprop persist.sys.locale 2>/dev/null)
 [ -n "$sys_locale" ] || sys_locale=$(getprop ro.product.locale 2>/dev/null)
 case "$sys_locale" in
@@ -66,7 +68,7 @@ case "$sys_locale" in
         ;;
 esac
 ui_print "Google system app, enrollment and DSP support combined. Reboot required."
-ui_print "Hey Google follows the Coogle switch; live translation enables automatically after reboot."
+ui_print "Optional Hey Google, Android Auto and Live Caption components follow the Coogle switches."
 '''
     files['customize.sh'] = installer.encode()
     files['module.prop'] = ('id=coogle_companion\nname=Coogle Companion\n'
@@ -76,8 +78,6 @@ ui_print "Hey Google follows the Coogle switch; live translation enables automat
     return files
 
 def build():
-    from build_contextual_overlay import build as build_overlay
-    build_overlay()
     files = payload()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(OUT, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

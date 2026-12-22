@@ -23,6 +23,8 @@ internal object AssistantRuntime {
         "com.android.systemui.google_assistant_supported"
     const val CONTEXTUAL_SEARCH_SYSTEM_FEATURE =
         "com.google.android.feature.CONTEXTUAL_SEARCH"
+    const val CONTEXTUAL_SEARCH_LIVE_TRANSLATE_FEATURE =
+        "com.google.android.feature.CONTEXTUAL_SEARCH_LIVE_TRANSLATE"
     const val BREENO_SPEECH_FEATURE = "oplus.software.speech_assist_for_breeno"
     const val SECURE_ASSISTANT = "assistant"
     const val SECURE_VOICE_INTERACTION_SERVICE = "voice_interaction_service"

@@ -50,6 +50,7 @@ internal object AssistantSystemUiHooks {
             hookContextualSearchSystemFeature(SYSTEM_UI_PACKAGE, classLoader)
             hookNativeCircleSystemUi(classLoader)
         }
+        LiveCaptionHooks.hookSystemUi(classLoader)
         hookNativeAssistantSystemUiGate(classLoader)
     }
     /** Keep the international one-time tutorial complete instead of resetting it on every radio change. */

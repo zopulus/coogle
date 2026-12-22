@@ -17,7 +17,7 @@ enum class CompanionState(@StringRes val summaryRes: Int) {
     PENDING(R.string.companion_pending)
 }
 
-enum class DialogKind { NONE, COMPANION, COMPANION_INFO, HEY_GOOGLE_INFO, INSTALLED, RESTART, HIDE_ICON, ERROR, ROOT_REQUIRED }
+enum class DialogKind { NONE, COMPANION, COMPANION_INFO, HEY_GOOGLE_INFO, LIVE_CAPTION_INFO, INSTALLED, RESTART, HIDE_ICON, ERROR, ROOT_REQUIRED }
 
 data class CoogleState(
     val connected: Boolean? = null,
@@ -42,8 +42,6 @@ data class CoogleState(
     val dialog: DialogKind = DialogKind.NONE,
     val dialogText: String = "",
 ) {
-    @get:StringRes val navigationSummaryRes: Int get() = if (companion == CompanionState.MISSING)
-        R.string.pref_navigation_summary_need_companion else R.string.pref_navigation_summary
     private val companionReadyForFeatures: Boolean get() = companion == CompanionState.READY ||
         companion == CompanionState.PENDING || companion == CompanionState.MISMATCH || companion == CompanionState.UPDATE_AVAILABLE
     val controlsEnabled: Boolean get() = connected == true && !busy && !restarting
@@ -57,6 +55,9 @@ data class CoogleState(
 
     @get:StringRes val autoSummaryRes: Int get() = if (companion == CompanionState.UNKNOWN || companion == CompanionState.MISSING)
         R.string.pref_android_auto_summary_need_companion else R.string.pref_android_auto_summary
+
+    @get:StringRes val captionSummaryRes: Int get() = if (companion == CompanionState.UNKNOWN || companion == CompanionState.MISSING)
+        R.string.pref_live_caption_summary_need_companion else R.string.pref_live_caption_summary
 
     fun missingScopesFor(key: String): List<String> =
         if (connected == true && features[key] == true && grantedScopes != null)
@@ -97,6 +98,7 @@ data class CoogleState(
             FeaturePolicy.GALLERY_LENS,
             FeaturePolicy.WALLET,
             FeaturePolicy.ANDROID_AUTO,
+            FeaturePolicy.LIVE_CAPTION,
             FeaturePolicy.QUICK_ENTRIES,
         )
         val featureKeys = featuresPageKeys + listOf(FeaturePolicy.GMS, FeaturePolicy.GOOGLE_ENTRY)

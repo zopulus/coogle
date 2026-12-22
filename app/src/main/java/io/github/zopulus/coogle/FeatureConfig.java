@@ -15,6 +15,7 @@ public final class FeatureConfig {
     private static final int BIT_ACTION_BUTTON_LENS = 1 << 8;
     private static final int BIT_GALLERY_LENS = 1 << 9;
     private static final int BIT_ANDROID_AUTO = 1 << 10;
+    private static final int BIT_LIVE_CAPTION = 1 << 11;
 
     private static volatile SharedPreferences preferences;
     private static volatile int cachedBits = readBits(null);
@@ -56,6 +57,8 @@ public final class FeatureConfig {
                 bits |= BIT_HEY_GOOGLE;
             if (requested(settings, FeaturePolicy.ANDROID_AUTO) && !settings.getBoolean("auto_blocked", false))
                 bits |= BIT_ANDROID_AUTO;
+            if (requested(settings, FeaturePolicy.LIVE_CAPTION) && !settings.getBoolean("caption_blocked", false))
+                bits |= BIT_LIVE_CAPTION;
         }
         return bits;
     }
@@ -73,6 +76,7 @@ public final class FeatureConfig {
             case FeaturePolicy.ACTION_BUTTON_LENS -> BIT_ACTION_BUTTON_LENS;
             case FeaturePolicy.GALLERY_LENS -> BIT_GALLERY_LENS;
             case FeaturePolicy.ANDROID_AUTO -> BIT_ANDROID_AUTO;
+            case FeaturePolicy.LIVE_CAPTION -> BIT_LIVE_CAPTION;
             default -> 0;
         };
         return (cachedBits & bit) != 0;

@@ -1,11 +1,99 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
 BB=/data/adb/ksu/bin/busybox
+[ -x "$BB" ] || BB=/data/adb/magisk/busybox
 SOURCE=/odm/etc/resourcemanager.xml
 OLD=/data/adb/modules/coogle_companion
 TARGET="$MODDIR/system/odm/etc/resourcemanager.xml"
 FINGERPRINT=$(getprop ro.odm.build.fingerprint 2>/dev/null)
 [ -n "$FINGERPRINT" ] || FINGERPRINT=$(getprop ro.build.fingerprint 2>/dev/null)
+
+write_hotword_sysconfig() {
+    mode=$1
+    sysconfig="$MODDIR/system/etc/sysconfig/coogle-hotword-library.xml"
+    if [ ! -f "$sysconfig" ] && [ -f "$MODDIR/optional/system/etc/sysconfig/coogle-hotword-library.xml" ]; then
+        sysconfig="$MODDIR/optional/system/etc/sysconfig/coogle-hotword-library.xml"
+    fi
+    [ -f "$sysconfig" ] || return 1
+    cat > "$sysconfig.tmp" <<EOF && chmod 0644 "$sysconfig.tmp" && mv -f "$sysconfig.tmp" "$sysconfig"
+<?xml version="1.0" encoding="utf-8"?>
+<!-- coogle-signal-model: $mode -->
+<permissions>
+    <library name="com.android.hotwordenrollment.common.util"
+             file="/system/framework/com.android.hotwordenrollment.common.util.jar" />
+</permissions>
+EOF
+}
+
+. "$MODDIR/features.sh" || exit 1
+SIGNAL_FP=$(signal_fingerprint "$FINGERPRINT")
+prepare_signal_model() {
+    signal_mode='' scan_error=0
+    signal_resolved=0
+    if [ -n "$SIGNAL_FP" ] && [ "$(cat "$MODDIR/signal-fingerprint" 2>/dev/null)" = "$SIGNAL_FP" ]; then
+        cached_mode=$(cat "$MODDIR/signal-model-mode" 2>/dev/null)
+        case "$cached_mode" in
+            adapt|passthrough) signal_mode=$cached_mode; signal_resolved=1 ;;
+        esac
+    fi
+    if [ -z "$signal_mode" ] && [ -n "$SIGNAL_FP" ] &&
+       [ "$(cat "$OLD/signal-fingerprint" 2>/dev/null)" = "$SIGNAL_FP" ]; then
+        cached_mode=$(cat "$OLD/signal-model-mode" 2>/dev/null)
+        case "$cached_mode" in
+            adapt|passthrough) signal_mode=$cached_mode; signal_resolved=1 ;;
+        esac
+    fi
+    if [ -z "$signal_mode" ]; then
+        signal_mode=adapt
+        if [ -x /system/bin/grep ]; then
+            for adsp_dir in /vendor/firmware_mnt/image /firmware/image /odm/firmware /vendor/firmware; do
+                for image in "$adsp_dir"/adsp*; do
+                    [ -f "$image" ] && [ -r "$image" ] || continue
+                    if LC_ALL=C /system/bin/grep -aEq 'SignalPCAN|SignalFilterBankSpectralSubtraction' "$image" 2>/dev/null; then
+                        signal_mode=adapt
+                        signal_resolved=1
+                        break 2
+                    elif [ "$?" -ne 1 ]; then
+                        scan_error=1
+                    elif LC_ALL=C /system/bin/grep -aFq 'FilterBankSpectralSubtraction' "$image" 2>/dev/null; then
+                        signal_mode=passthrough
+                        signal_resolved=1
+                    elif [ "$?" -ne 1 ]; then
+                        scan_error=1
+                    fi
+                done
+            done
+            if [ "$scan_error" = 1 ] && [ "$signal_mode" = passthrough ]; then
+                signal_resolved=0
+                signal_mode=adapt
+            fi
+        fi
+    fi
+    write_hotword_sysconfig "$signal_mode" || {
+        rm -f "$MODDIR/signal-fingerprint"
+        return 1
+    }
+    printf '%s\n' "$signal_mode" > "$MODDIR/signal-model-mode.tmp" &&
+        chmod 0600 "$MODDIR/signal-model-mode.tmp" &&
+        mv -f "$MODDIR/signal-model-mode.tmp" "$MODDIR/signal-model-mode" || {
+        rm -f "$MODDIR/signal-fingerprint"
+        return 1
+    }
+    if [ "$signal_resolved" = 1 ] && [ -n "$SIGNAL_FP" ]; then
+        printf '%s\n' "$SIGNAL_FP" > "$MODDIR/signal-fingerprint.tmp" &&
+            chmod 0600 "$MODDIR/signal-fingerprint.tmp" &&
+            mv -f "$MODDIR/signal-fingerprint.tmp" "$MODDIR/signal-fingerprint"
+    else
+        rm -f "$MODDIR/signal-fingerprint"
+    fi
+}
+
+prepare_signal_model
+
+if [ -n "$FINGERPRINT" ] && [ "$(cat "$MODDIR/audio-fingerprint" 2>/dev/null)" = "$FINGERPRINT" ]; then
+    exit 0
+fi
+
 save_audio_fingerprint() {
     [ -n "$FINGERPRINT" ] || return 0
     printf '%s\n' "$FINGERPRINT" > "$MODDIR/audio-fingerprint.tmp" &&
@@ -47,13 +135,7 @@ case "$result" in
 esac
 cp "$SOURCE" "$MODDIR/audio-original.xml" || skip_audio io-failed
 mv "$TARGET.tmp" "$TARGET" || skip_audio io-failed
-chmod 0755 "$MODDIR/system/odm" "$MODDIR/system/odm/etc" &&
-    chmod 0644 "$TARGET" || skip_audio io-failed
-for relative in odm odm/etc odm/etc/resourcemanager.xml; do
-    "$BB" chcon --reference="/$relative" "$MODDIR/system/$relative" || {
-        skip_audio label-failed
-    }
-done
+restore_odm_labels || skip_audio label-failed
 digest=$(sha256sum "$TARGET") || skip_audio io-failed
 echo "${digest%% *}" > "$MODDIR/audio-patched.sha256" || skip_audio io-failed
 save_audio_fingerprint || skip_audio io-failed

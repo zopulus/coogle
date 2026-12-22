@@ -41,26 +41,10 @@ else
                 else enrollment="$enrollment | ⚠️Audio configuration not applied"; fi ;;
         esac
     fi
-    provider=$(cmd overlay lookup android android:string/config_defaultContextualSearchPackageName 2>/dev/null)
-    capability=$(cmd package has-feature com.google.android.feature.CONTEXTUAL_SEARCH_LIVE_TRANSLATE 0 2>/dev/null)
-    if [ "$provider" = com.google.android.googlequicksearchbox ] && [ "$capability" = true ] &&
-        [ ! -f "$MODDIR/translation-error" ]; then
-        if [ "$is_zh" = 1 ]; then translation='✅实时翻译配置已生效'
-        else translation='✅Live Translate active'; fi
-    elif grep -qx 'probe-failed' "$MODDIR/translation-error" 2>/dev/null; then
-        if [ "$is_zh" = 1 ]; then translation='⏳实时翻译检测失败，下次启动重试'
-        else translation='⏳Live Translate check failed, retry on reboot'; fi
-    elif [ -f "$MODDIR/translation-error" ]; then
-        if [ "$is_zh" = 1 ]; then translation='⚠️实时翻译覆盖配置不兼容'
-        else translation='⚠️Live Translate overlay incompatible'; fi
-    else
-        if [ "$is_zh" = 1 ]; then translation='⚠️实时翻译配置未生效'
-        else translation='⚠️Live Translate inactive'; fi
-    fi
     auto_status=''
     if [ "$auto" = 1 ]; then
-        read_auto_package || auto_ver=''
-        case "$auto_ver" in
+        read_pkg_dump com.google.android.projection.gearhead || pkg_ver=''
+        case "$pkg_ver" in
             '')
                 if [ "$is_zh" = 1 ]; then auto_status=' | ⏳Android Auto状态未知'
                 else auto_status=' | ⏳Android Auto status unknown'; fi
@@ -70,8 +54,8 @@ else
                 else auto_status=' | ⚠️Android Auto stub only'; fi
                 ;;
             *)
-                if printf '%s\n' "$auto_flags" | grep -q '[[:space:]]SYSTEM[[:space:]]' &&
-                   printf '%s\n' "$auto_pflags" | grep -q '[[:space:]]PRIVILEGED[[:space:]]'; then
+                if printf '%s\n' "$pkg_flags" | grep -q '[[:space:]]SYSTEM[[:space:]]' &&
+                   printf '%s\n' "$pkg_pflags" | grep -q '[[:space:]]PRIVILEGED[[:space:]]'; then
                     if [ "$is_zh" = 1 ]; then auto_status=' | ✅Android Auto系统应用'
                     else auto_status=' | ✅Android Auto system app'; fi
                 else
@@ -81,7 +65,51 @@ else
                 ;;
         esac
     fi
-    description="[$google_status$auto_status | $enrollment | $translation]"
+    caption_status=''
+    caption_result=off
+    if [ "$caption" = 1 ]; then
+        asi_ok=0 pcs_ok=0 caption_known=1
+        if read_pkg_dump com.google.android.as; then
+            case "$pkg_ver" in ''|*-stub*) ;; *)
+                if printf '%s\n' "$pkg_flags" | grep -q '[[:space:]]SYSTEM[[:space:]]' &&
+                   printf '%s\n' "$pkg_pflags" | grep -q '[[:space:]]PRIVILEGED[[:space:]]'; then
+                    asi_ok=1
+                fi ;;
+            esac
+        else
+            caption_known=0
+        fi
+        if read_pkg_dump com.google.android.as.oss; then
+            case "$pkg_ver" in ''|*-stub*) ;; *)
+                if printf '%s\n' "$pkg_flags" | grep -q '[[:space:]]SYSTEM[[:space:]]' &&
+                   printf '%s\n' "$pkg_pflags" | grep -q '[[:space:]]PRIVILEGED[[:space:]]'; then
+                    pcs_ok=1
+                fi ;;
+            esac
+        else
+            caption_known=0
+        fi
+        if [ "$asi_ok" = 1 ] && [ "$pcs_ok" = 1 ] &&
+           [ -s /system/etc/permissions/privapp-permissions-coogle-caption.xml ] &&
+           [ -s /system/etc/sysconfig/coogle-caption.xml ]; then
+            caption_result=ready
+            if [ "$is_zh" = 1 ]; then caption_status=' | ✅实时字幕系统应用'
+            else caption_status=' | ✅Live Caption system apps'; fi
+        elif [ "$caption_known" = 0 ]; then
+            caption_result=unknown
+            if [ "$is_zh" = 1 ]; then caption_status=' | ⏳实时字幕状态未知'
+            else caption_status=' | ⏳Live Caption status unknown'; fi
+        else
+            caption_result=failed
+            if [ "$is_zh" = 1 ]; then caption_status=' | ⚠️实时字幕未固化'
+            else caption_status=' | ⚠️Live Caption not systemized'; fi
+        fi
+    fi
+    if [ "$caption" = 1 ]; then
+        printf '%s\n' "$caption_result" > "$MODDIR/caption-status.tmp.$$" &&
+            mv -f "$MODDIR/caption-status.tmp.$$" "$MODDIR/caption-status" || exit 1
+    fi
+    description="[$google_status$auto_status$caption_status | $enrollment]"
     # Only stable facts from this boot belong in the module manager.
     if [ -f "$MODDIR/boot-request.conf" ] &&
        ! cmp -s "$MODDIR/boot-request.conf" "$MODDIR/applied-features.conf"; then

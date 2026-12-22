@@ -50,6 +50,7 @@ private fun resolveDialogTexts(state: CoogleState): DialogTexts {
         else -> stringResource(when (state.dialog) {
             DialogKind.COMPANION -> state.companionDialogTitleRes
             DialogKind.COMPANION_INFO -> R.string.pref_companion_title
+            DialogKind.LIVE_CAPTION_INFO -> R.string.pref_live_caption_title
             DialogKind.RESTART -> R.string.dialog_restart_title
             DialogKind.INSTALLED -> R.string.dialog_installed_title
             DialogKind.HIDE_ICON -> R.string.dialog_hide_icon_title
@@ -65,6 +66,7 @@ private fun resolveDialogTexts(state: CoogleState): DialogTexts {
         }
         DialogKind.COMPANION_INFO -> stringResource(R.string.info_companion_message)
         DialogKind.HEY_GOOGLE_INFO -> stringResource(R.string.info_hey_google_message)
+        DialogKind.LIVE_CAPTION_INFO -> stringResource(R.string.info_live_caption_message)
         DialogKind.RESTART -> if (state.restartTargets.isEmpty()) stringResource(R.string.dialog_restart_message)
             else stringResource(R.string.dialog_restart_selected, formatScopeList(state.restartTargets))
         DialogKind.INSTALLED -> stringResource(if (state.companion == CompanionState.DISABLED)
@@ -125,6 +127,7 @@ internal fun MaterialCoogleDialog(current: CoogleState, onConfirm: () -> Unit, o
     val icon = when (current.dialog) {
         DialogKind.COMPANION, DialogKind.COMPANION_INFO, DialogKind.INSTALLED -> ControlIcons.OutlinedExtension
         DialogKind.HEY_GOOGLE_INFO -> ControlIcons.Mic
+        DialogKind.LIVE_CAPTION_INFO -> ControlIcons.ClosedCaption
         DialogKind.RESTART -> ControlIcons.Restart
         DialogKind.HIDE_ICON -> ControlIcons.VisibilityOff
         else -> ControlIcons.Info
