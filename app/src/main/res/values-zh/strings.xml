@@ -1,5 +1,5 @@
 <resources>
-    <string name="module_description">让国行版 ColorOS 更加 Google，仅适配 ColorOS 17</string>
+    <string name="module_description">让国行版 ColorOS 更加 Google，适配 ColorOS 16 / 17</string>
     <string name="app_subtitle">让国行版 ColorOS 更加 Google</string>
     <string name="lens_settings_title">Google 智能镜头</string>
     <string name="tab_home">主页</string>
