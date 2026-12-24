@@ -44,6 +44,8 @@
     <string name="home_features_overview_title">Feature preview</string>
     <string name="home_features_overview_summary">%1$d / %2$d features enabled</string>
     <string name="pref_default_assistant_title">Default digital assistant</string>
+    <string name="pref_power_button_title">Press and hold power button</string>
+    <string name="pref_power_button_summary">Choose digital assistant or power menu, and adjust the hold duration</string>
     <string name="assistant_loading">Loading…</string>
     <string name="assistant_none">None</string>
     <string name="assistant_current">%1$s</string>
@@ -136,6 +138,7 @@
     <string name="err_android_auto_not_installed">Install the full Android Auto app first.</string>
     <string name="err_restart_scopes_failed">Unable to restart scopes. Check system compatibility.</string>
     <string name="err_open_assistant_failed">Unable to open system digital assistant settings.</string>
+    <string name="err_open_power_button_failed">Unable to open system power button settings.</string>
     <string name="err_launcher_icon_failed">Unable to change launcher icon visibility.</string>
     <string name="err_open_url_failed">Unable to open link: %1$s</string>
 

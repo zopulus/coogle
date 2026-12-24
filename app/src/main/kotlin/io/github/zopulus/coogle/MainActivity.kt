@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CoogleScreen(effectiveState(), uiStyle, ::changeSetting, ::grantMissingScopes,
-                ::openAssistant, ::changeIconVisibility,
+                ::openAssistant, ::openPowerButton, ::changeIconVisibility,
                 {
                     state = state.copy(dialog = DialogKind.COMPANION, detectorSummary = null)
                     if (state.connected == true) checkCompanion()
@@ -419,6 +419,12 @@ class MainActivity : ComponentActivity() {
 
     private fun openAssistant() {
         runCatching { AssistantSelection.open(this) }.onFailure { error(getString(R.string.err_open_assistant_failed)) }
+    }
+
+    // Exported AOSP page; Coogle's Settings hooks bridge its choice to the ColorOS power-key settings.
+    private fun openPowerButton() {
+        runCatching { startActivity(Intent("android.settings.ACTION_POWER_MENU_SETTINGS")) }
+            .onFailure { error(getString(R.string.err_open_power_button_failed)) }
     }
 
     private fun iconHidden() = packageManager.getComponentEnabledSetting(ComponentName(this, "$packageName.Launcher")) ==

@@ -44,6 +44,8 @@
     <string name="home_features_overview_title">功能预览</string>
     <string name="home_features_overview_summary">已启用 %1$d / %2$d 项功能</string>
     <string name="pref_default_assistant_title">默认数字助理</string>
+    <string name="pref_power_button_title">长按电源键</string>
+    <string name="pref_power_button_summary">选择唤醒数字助理或打开电源菜单，并调节按住时长</string>
     <string name="assistant_loading">读取中…</string>
     <string name="assistant_none">未选择</string>
     <string name="assistant_current">%1$s</string>
@@ -136,6 +138,7 @@
     <string name="err_android_auto_not_installed">请先安装完整版 Android Auto 应用。</string>
     <string name="err_restart_scopes_failed">无法重启作用域，请检查系统支持情况。</string>
     <string name="err_open_assistant_failed">无法打开系统语音助理选择页面。</string>
+    <string name="err_open_power_button_failed">无法打开系统长按电源键设置页面。</string>
     <string name="err_launcher_icon_failed">无法修改桌面图标状态。</string>
     <string name="err_open_url_failed">无法打开外部链接：%1$s</string>
 
