@@ -18,7 +18,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed' }
     $signer = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/lib/apksigner.jar'
     $certificate = & "$env:JAVA_HOME/bin/java.exe" -jar $signer verify --print-certs app/build/outputs/apk/release/app-release.apk
-    if ($LASTEXITCODE -ne 0 -or $certificate -notcontains 'Signer #1 certificate SHA-256 digest: 2358e72f28f932c27ea1e2ce7a47fcd15a5cb88fae4e7d3510e895cf0652097b') {
+    if ($LASTEXITCODE -ne 0 -or $certificate -notcontains 'Signer #1 certificate SHA-256 digest: 7ddafb5b15d546c249eea382933334467c6f947fa0369a55854a11988a586adb') {
         throw 'Release certificate mismatch'
     }
     & $Python -B companion/build_combined.py --verify-apk app/build/outputs/apk/release/app-release.apk

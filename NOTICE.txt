@@ -16,6 +16,7 @@ The companion ZIP combines the requested DSP, enrollment and supplied Google sys
 No private Voice Match model, account data or phone logs are included.
 
 Additional code references: https://github.com/luckyzyx/LuckyTool
+Hotword permission checks, Live Caption startup and MediaTek enrollment were informed by Leekin2's XApps report and GPL-3.0 patches in https://github.com/zopulus/coogle/issues/24.
 UI reference: https://github.com/LSPosed/LSPosed
 Bundled Google enrollment components remain subject to their original licenses.
 

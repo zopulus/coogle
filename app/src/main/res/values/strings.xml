@@ -33,6 +33,7 @@
     <string name="companion_update_required">Update required to use companion features</string>
     <string name="companion_ready">Installed &amp; active</string>
     <string name="companion_pending">Installed, reboot to apply</string>
+    <string name="companion_unverified">Component status unavailable. Tap to retry later.</string>
     <string name="companion_check_failed">Check failed: %1$s</string>
 
     <string name="home_system">System version</string>

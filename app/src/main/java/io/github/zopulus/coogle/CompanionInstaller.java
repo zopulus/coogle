@@ -13,10 +13,10 @@ final class CompanionInstaller {
     private static final int CAPTION_PAYLOAD_REVISION = 13;
     record CheckResult(String state, boolean hey, boolean auto, boolean caption) {}
     static CheckResult checkResult() throws Exception {
-        String raw = run(statusCommand() + "; printf 'CONFIG\\n'; "
-                + "if [ ! -s \"$d/caption-proof\" ] || { [ \"$pending\" = 0 ] && grep -qx failed \"$d/caption-status\" 2>/dev/null; }; then "
-                + "sed 's/^caption=1$/caption=0/' \"$d/$config\" 2>/dev/null || true; "
-                + "else cat \"$d/$config\" 2>/dev/null || true; fi", 20).trim();
+        String raw = run("recheck=1; " + statusCommand() + """
+                printf 'CONFIG\\n'
+                sed -e "s/^auto=1$/auto=$auto_ok/" -e "s/^caption=1$/caption=$caption_ok/" "$d/$config" 2>/dev/null || true
+                """, 25).trim();
         int split = raw.lastIndexOf("\nCONFIG");
         if (split < 0) throw new UserException(R.string.err_companion_status);
         String state = state(raw.substring(0, split));
@@ -109,31 +109,77 @@ final class CompanionInstaller {
                 + "fi; fi; done; "
                 + statusCommand();
     }
+    // Reading state may retry an inconclusive boot check. Saving switches never waits for dumpsys.
     private static String statusCommand() {
-        return "d="+DIR+"; config=features.conf; pending=0; if [ -f /data/adb/modules_update/coogle_companion/module.prop ]; then "
-                + "d=/data/adb/modules_update/coogle_companion; pending=1; fi; "
-                + "r=$(sed -n 's/^payloadRevision=//p' \"$d/module.prop\" 2>/dev/null); "
-                + "case \"$r\" in ''|*[!0-9]*) r=0;; esac; "
-                + "if [ ! -f \"$d/module.prop\" ]; then echo MISSING; "
-                + "elif [ -f " + DIR + "/disable ] || [ -f " + DIR + "/remove ] || "
-                + "[ -f \"$d/disable\" ] || [ -f \"$d/remove\" ] || [ -f \"$d/component-error\" ] || [ -f \"$d/skip_mount\" ]; then echo DISABLED; "
-                + "elif ! grep -q '^controlVersion=1$' \"$d/module.prop\" || [ ! -f \"$d/features.sh\" ] "
-                + "|| [ ! -f \"$d/copy-auto.sh\" ] || [ ! -f \"$d/mount-google.sh\" ] || ! [ \"$r\" -ge " + REQUIRED_PAYLOAD_REVISION + " ] 2>/dev/null; then echo UPDATE_REQUIRED; "
-                + "elif [ \"$pending\" = 1 ]; then echo PENDING; "
-                + "else b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null); [ -n \"$b\" ] || exit 1; "
-                + "a=$(cat \"$d/applied-boot-id\" 2>/dev/null); "
-                + "if [ \"$a\" != \"$b\" ]; then echo PENDING; "
-                + "elif ! cmp -s \"$d/features.conf\" \"$d/applied-features.conf\"; then "
-                + "if cmp -s \"$d/features.conf\" \"$d/boot-request.conf\"; then config=applied-features.conf; echo MISMATCH; else echo PENDING; fi; "
-                + "elif grep -qx caption=1 \"$d/applied-features.conf\" && ! grep -qx ready \"$d/caption-status\" 2>/dev/null; then "
-                + "if grep -qx failed \"$d/caption-status\" 2>/dev/null; then echo MISMATCH; else echo PENDING; fi; "
-                + "elif [ \"$r\" -lt " + BuildConfig.COMPANION_REVISION + " ]; then echo UPDATE_AVAILABLE; else echo READY; fi; fi";
+        return """
+                d=%s
+                config=features.conf
+                pending=0
+                if [ -f /data/adb/modules_update/coogle_companion/module.prop ]; then
+                    d=/data/adb/modules_update/coogle_companion
+                    pending=1
+                fi
+                r=$(sed -n 's/^payloadRevision=//p' "$d/module.prop" 2>/dev/null)
+                case "$r" in ''|*[!0-9]*) r=0 ;; esac
+                auto_ok=1
+                caption_ok=1
+                [ "$r" -lt 15 ] || [ -s "$d/auto-staged-info" ] || auto_ok=0
+                [ -s "$d/caption-proof" ] || caption_ok=0
+                runtime_status() {
+                    auto_state=off
+                    caption_state=off
+                    if [ "$r" -ge 15 ] && grep -qx auto=1 "$d/$config"; then
+                        auto_state=$(cat "$d/auto-status" 2>/dev/null)
+                    fi
+                    if grep -qx caption=1 "$d/$config"; then
+                        caption_state=$(cat "$d/caption-status" 2>/dev/null)
+                    fi
+                    case "$auto_state:$caption_state" in
+                        ready:ready|off:ready|ready:off|off:off) return 0 ;;
+                        *) return 1 ;;
+                    esac
+                }
+                if [ ! -f "$d/module.prop" ]; then echo MISSING
+                elif [ -f %s/disable ] || [ -f %s/remove ] || [ -f "$d/disable" ] ||
+                     [ -f "$d/remove" ] || [ -f "$d/component-error" ] || [ -f "$d/skip_mount" ]; then echo DISABLED
+                elif ! grep -qx controlVersion=1 "$d/module.prop" || [ ! -f "$d/features.sh" ] ||
+                     [ ! -f "$d/copy-auto.sh" ] || [ ! -f "$d/mount-google.sh" ] ||
+                     ! [ "$r" -ge %d ] 2>/dev/null; then echo UPDATE_REQUIRED
+                elif [ "$pending" = 1 ]; then echo PENDING
+                else
+                    b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+                    [ -n "$b" ] || exit 1
+                    requested=$(cat "$d/features.conf" 2>/dev/null)
+                    applied=$(cat "$d/applied-features.conf" 2>/dev/null)
+                    if [ "$(cat "$d/applied-boot-id" 2>/dev/null)" != "$b" ]; then echo PENDING
+                    elif [ "$requested" != "$applied" ] && [ "$requested" != "$(cat "$d/boot-request.conf" 2>/dev/null)" ]; then echo PENDING
+                    else
+                        config=applied-features.conf
+                        health=READY
+                        if ! runtime_status; then
+                            if [ "$recheck" = 1 ] && [ "$r" -ge 15 ] && [ -f "$d/status.sh" ]; then
+                                /system/bin/sh "$d/status.sh" >/dev/null 2>&1
+                                runtime_status || health=UNVERIFIED
+                            else
+                                health=UNVERIFIED
+                            fi
+                        fi
+                        [ "$auto_state" != failed ] || auto_ok=0
+                        [ "$caption_state" != failed ] || caption_ok=0
+                        if [ "$requested" != "$applied" ] ||
+                           { [ "$auto_ok" = 0 ] && [ "$auto_state" != off ]; } ||
+                           { [ "$caption_ok" = 0 ] && [ "$caption_state" != off ]; }; then echo MISMATCH
+                        elif [ "$r" -lt %d ]; then echo UPDATE_AVAILABLE
+                        else echo "$health"; fi
+                    fi
+                fi
+                """.formatted(DIR, DIR, DIR, REQUIRED_PAYLOAD_REVISION, BuildConfig.COMPANION_REVISION);
     }
     private static String state(String output) throws java.io.IOException {
         output = output.trim();
         String state = output.substring(output.lastIndexOf('\n') + 1).trim();
         return switch (state) {
-            case "MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UPDATE_REQUIRED", "UPDATE_AVAILABLE" -> state;
+            case "MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UNVERIFIED", "UPDATE_REQUIRED", "UPDATE_AVAILABLE" -> state;
             case "AUTO_NOT_INSTALLED" -> throw new UserException(R.string.err_android_auto_not_installed);
             case "AUTO_QUERY_FAILED" -> throw new UserException(R.string.err_android_auto_query);
             case "AUTO_STAGE_FAILED" -> throw new UserException(R.string.err_android_auto_stage);
@@ -159,7 +205,7 @@ final class CompanionInstaller {
             return state(run("ksud=/data/adb/ksu/bin/ksud; [ -x \"$ksud\" ] || ksud=/data/adb/ksud; "
                     + "\"$ksud\" module install '" + zip.toString().replace("'", "'\\''") + "' >/dev/null 2>&1 && "
                     + "rm -f " + DIR + "/applied-boot-id /data/adb/modules_update/coogle_companion/applied-boot-id && { "
-                    + command + "; }", 120));
+                    + command + "}", 120));
         } finally {
             try { Files.deleteIfExists(zip); } catch (Exception ignored) {}
         }

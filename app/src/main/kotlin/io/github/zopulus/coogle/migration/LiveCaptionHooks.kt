@@ -6,6 +6,7 @@ import android.os.UserHandle
 import android.os.Binder
 import io.github.zopulus.coogle.CaptionPackages
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Resources
 import io.github.libxposed.api.XposedInterface
@@ -31,6 +32,9 @@ internal object LiveCaptionHooks {
         "com.google.android.as/com.google.android.apps.miphone.aiai.captions.SystemCaptionsManagerService"
     private const val CAPTIONS_TILE_SUFFIX = "CaptionsTileService"
     private const val ROLE_SYSTEM_AUDIO_INTELLIGENCE = "android.app.role.SYSTEM_AUDIO_INTELLIGENCE"
+    private const val SERVICE_FLAGS = PackageManager.MATCH_DIRECT_BOOT_AWARE or PackageManager.MATCH_DIRECT_BOOT_UNAWARE
+    private val captionsService by lazy { ComponentName.unflattenFromString(ASI_CAPTIONS_SERVICE) }
+    private val isPrivilegedApp by lazy { ApplicationInfo::class.java.getMethod("isPrivilegedApp") }
 
     private val roleTargets = ConcurrentHashMap.newKeySet<Class<*>>()
     private val roleAttempts = ConcurrentHashMap<Int, Int>()
@@ -540,6 +544,11 @@ internal object LiveCaptionHooks {
 
     private fun serviceReady(userId: Int) = liveCaptionActive() && packageState(userId) == true
 
+    private fun trustedSystemApp(pm: PackageManager, app: ApplicationInfo?, name: String): Boolean =
+        app != null && app.packageName == name && app.enabled &&
+            app.flags and ApplicationInfo.FLAG_SYSTEM != 0 && isPrivilegedApp.invoke(app) == true &&
+            CaptionPackages.trusted(pm, name)
+
     // Unknown during early boot must neither grant privileges nor consume a retry.
     private fun packageState(userId: Int): Boolean? {
         if (userId < 0 || checkingPackages.get() == true) return null
@@ -553,14 +562,10 @@ internal object LiveCaptionHooks {
                     .invoke(system, handle, 0) as Context
             }
             val pm = context.packageManager
-            val privileged = ApplicationInfo::class.java.getMethod("isPrivilegedApp")
-            for (name in listOf(ASI_PACKAGE, CaptionPackages.PCS)) {
-                val app = pm.getApplicationInfo(name, 0)
-                if (!app.enabled || app.flags and ApplicationInfo.FLAG_SYSTEM == 0 ||
-                    privileged.invoke(app) != true || !CaptionPackages.trusted(pm, name)) return false
-            }
-            val component = ComponentName.unflattenFromString(ASI_CAPTIONS_SERVICE) ?: return false
-            pm.getServiceInfo(component, 0).enabled
+            // Reuse the ASI application info from this lookup, even before first unlock.
+            val service = pm.getServiceInfo(captionsService ?: return false, SERVICE_FLAGS)
+            service.enabled && trustedSystemApp(pm, service.applicationInfo, ASI_PACKAGE) &&
+                trustedSystemApp(pm, pm.getApplicationInfo(CaptionPackages.PCS, 0), CaptionPackages.PCS)
         } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
             false
         } catch (_: Exception) {

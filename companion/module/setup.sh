@@ -1,8 +1,11 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
-. "$MODDIR/features.sh"
-load_features "$MODDIR/applied-features.conf"
+. "$MODDIR/features.sh" || exit 1
+load_features "$MODDIR/applied-features.conf" || exit 1
 [ "$hey" = 1 ] || exit 0
+# Never change compatibility flags or request registration for the ROM's own packages.
+has_enrollment || exit 0
+sleep 30
 # Needed by the original enrollment APKs on this inspected CN firmware.
 # This per-package override leaves foreground-service enforcement for other apps intact.
 for package in com.android.hotwordenrollment.xgoogle com.android.hotwordenrollment.okgoogle; do

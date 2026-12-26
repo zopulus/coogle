@@ -9,6 +9,8 @@ import java.io.IOException;
 final class WalletNativeGesture {
     private static final String ENABLED = "double_tap_power_button_gesture_enabled";
     private static final String ACTION = "double_tap_power_button_gesture";
+    // Keep only the two gesture values in this user's Secure settings across APK reinstalls.
+    private static final String BACKUP = "coogle_wallet_gesture_backup";
     private static final State WALLET = new State("1", "1");
     private record State(String enabled, String action) {
         State {
@@ -23,23 +25,26 @@ final class WalletNativeGesture {
         }
     }
     private final int user = Process.myUid() / 100000;
-    private final SharedPreferences settings;
+    private final SharedPreferences legacy;
+    private State saved;
+    private boolean hasBackup;
 
     WalletNativeGesture(Context context) {
-        this.settings = context.getSharedPreferences("wallet_native_gesture", Context.MODE_PRIVATE);
+        legacy = context.getSharedPreferences("wallet_native_gesture", Context.MODE_PRIVATE);
     }
 
     WalletSettings.Undo apply(boolean enabled) throws Exception {
-        State saved = readBackup();
+        State before = readGesture(enabled);
         if (!enabled && saved == null) return () -> {};
-        State before = read(enabled);
-        // Restore only if our choice is still selected; preserve a newer choice made in system settings.
+        // If the user selected a different action since our last enable, remember that choice.
         State next = enabled ? WALLET : WALLET.equals(before) ? saved : before;
-        boolean createBackup = enabled && saved == null;
+        State previousBackup = hasBackup ? saved : null;
+        State restore = WALLET.equals(before) && saved != null ? saved : before;
+        boolean backupChanged = enabled && !restore.equals(previousBackup);
         boolean changedNative = !before.equals(next);
         boolean writeStarted = false;
         try {
-            if (createBackup) saveBackup(before);
+            if (backupChanged) store(restore);
             if (changedNative) { writeStarted = true; write(next); }
         } catch (Exception failure) {
             boolean restored = !writeStarted || RootShell.commandNotStarted(failure);
@@ -47,47 +52,55 @@ final class WalletNativeGesture {
                 try { write(before); restored = true; }
                 catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             }
-            if (createBackup && restored) {
-                try { saveBackup(null); }
+            if (backupChanged && restored) {
+                try { store(previousBackup); }
                 catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             }
             throw failure;
         }
         return () -> {
             if (changedNative) write(before);
-            if (createBackup) saveBackup(null);
+            if (backupChanged) store(previousBackup);
         };
     }
 
-    // Keep the original backup until both the native gesture and remote switch commit.
-    void finishDisable() throws IOException {
-        State saved = readBackup();
+    // Called only after both the native gesture and the remote switch have committed.
+    void finishDisable() throws Exception {
         if (saved == null) return;
-        try { saveBackup(null); }
-        catch (IOException | RuntimeException failure) {
-            try { saveBackup(saved); }
-            catch (IOException | RuntimeException rollback) {
-                if (rollback != failure) failure.addSuppressed(rollback);
-            }
+        try {
+            if (hasBackup) store(null);
+            if (legacy.getBoolean("managed", false) && !legacy.edit().clear().commit())
+                throw new UserException(R.string.err_wallet_backup_failed);
+        } catch (Exception failure) {
+            try { store(saved); }
+            catch (Exception rollback) { if (rollback != failure) failure.addSuppressed(rollback); }
             throw failure;
         }
     }
 
-    private State readBackup() {
-        return settings.getBoolean("managed", false)
-                ? new State(settings.getString("enabled", null), settings.getString("action", null))
-                : null;
+    private State readGesture(boolean requireSupport) throws Exception {
+        String output = RootShell.run((requireSupport ? supportCommand(user) : "") + readCommand(user)
+                + "; settings --user " + user + " get secure " + BACKUP, 20).trim();
+        int split = output.lastIndexOf('\n');
+        if (split < 0) return parse(output); // Capability error from supportCommand.
+        State current = parse(output.substring(0, split));
+        String value = output.substring(split + 1);
+        hasBackup = !"null".equals(value);
+        saved = hasBackup ? parse(value.replace(',', '\n')) : null;
+        if (!hasBackup && legacy.getBoolean("managed", false)) {
+            saved = new State(legacy.getString("enabled", null), legacy.getString("action", null));
+        }
+        return current;
     }
 
-    private void saveBackup(State value) throws IOException {
-        var edit = settings.edit().clear();
-        if (value != null) edit.putBoolean("managed", true).putString("enabled", value.enabled()).putString("action", value.action());
-        if (!edit.commit()) throw new UserException(R.string.err_wallet_backup_failed);
+    private void store(State value) throws Exception {
+        String expected = value == null ? "null" : value.enabled() + "," + value.action();
+        String settings = "settings --user " + user;
+        String change = value == null ? " delete secure " + BACKUP : " put secure " + BACKUP + " " + expected;
+        String actual = RootShell.run(settings + change + " >/dev/null && " + settings + " get secure " + BACKUP, 20);
+        if (!expected.equals(actual.trim())) throw new UserException(R.string.err_wallet_backup_failed);
     }
 
-    private State read(boolean requireSupport) throws Exception {
-        return parse(RootShell.run((requireSupport ? supportCommand(user) : "") + readCommand(user), 20));
-    }
     private void write(State value) throws Exception {
         if (!value.equals(parse(RootShell.run(writeCommand(user, value), 20))))
             throw new UserException(R.string.err_wallet_gesture_not_applied);

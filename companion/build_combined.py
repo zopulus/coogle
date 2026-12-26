@@ -41,10 +41,12 @@ done
 for script in features.sh copy-google.sh copy-auto.sh copy-caption.sh mount-google.sh patch-audio.awk hotword-status.awk; do
     set_perm "$MODPATH/$script" 0 0 0644
 done
-/system/bin/sh "$MODPATH/prepare-audio.sh"
-load_features /dev/null
+hey=0 auto=0 caption=0
 if grep -q '^controlVersion=1$' /data/adb/modules/coogle_companion/module.prop 2>/dev/null; then
-    load_features /data/adb/modules/coogle_companion/features.conf
+    load_features /data/adb/modules/coogle_companion/features.conf || abort "Cannot read component choices"
+fi
+if [ "$hey" = 1 ]; then
+    /system/bin/sh "$MODPATH/prepare-audio.sh" || abort "Cannot prepare hotword configuration"
 fi
 if [ "$auto" = 1 ]; then
     prepare_android_auto "$MODPATH" 0 || abort "Cannot stage Android Auto components"

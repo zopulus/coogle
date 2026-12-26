@@ -1,18 +1,17 @@
 // Derived from MiToverG422/ONextBox, commit 1ce6ad3559c9c6ba33f8d8179b1ede55198961e2. GPL-3.0. See LICENSE and NOTICE.txt.
 package io.github.zopulus.coogle.migration
 
-import android.content.AttributionSource
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
+import android.os.Binder
 import android.os.Process
-import android.os.SystemClock
-import io.github.libxposed.api.XposedInterface
+import android.os.UserHandle
 import io.github.zopulus.coogle.FeatureConfig
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.migration.AssistantRuntime.GOOGLE_APP_PACKAGE
 import io.github.zopulus.coogle.migration.compat.ModernHookBridge
 import io.github.zopulus.coogle.migration.compat.ModernReflect
-import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -32,16 +31,10 @@ internal object OkGoogleHotwordCompatibilityHooker {
     private val permissionManagerClasses = listOf(
         "com.android.server.pm.permission.PermissionManagerService",
         "com.android.server.pm.permission.PermissionManagerServiceImpl",
-        "com.android.server.pm.permission.PermissionManagerService\$PermissionCheckerService",
     )
-    private const val UID_CACHE_TTL_MS = 5_000L
-    private data class CachedUidResult(val isGoogle: Boolean, val expiresAtMs: Long)
 
     private val installedClasses = ConcurrentHashMap.newKeySet<String>()
-    private val googleUidCache = ConcurrentHashMap<Int, CachedUidResult>()
-    private val packageNameExtractors = ConcurrentHashMap<Class<*>, (Any) -> String?>()
-    private val loggedFirstPackageBypass = AtomicBoolean(false)
-    private val loggedFirstUidBypass = AtomicBoolean(false)
+    private val loggedFirstCheck = AtomicBoolean(false)
     private val loggedIdentityPresentation = AtomicBoolean(false)
 
     /** Called in system_server. The preference is intentionally latched until the next reboot. */
@@ -54,20 +47,13 @@ internal object OkGoogleHotwordCompatibilityHooker {
             val classKey = "${targetClass.name}@${System.identityHashCode(targetClass.classLoader)}"
             if (!installedClasses.add(classKey)) return@forEach
 
-            targetClass.declaredMethods
-                .asSequence()
-                .filter(::isPermissionCheckMethod)
-                .forEach { method ->
-                    if (installPermissionCheckHook(method)) installedChecks++
-                }
+            for (method in targetClass.declaredMethods) {
+                if (installPermissionCheckHook(method)) installedChecks++
+            }
         }
 
         if (installedChecks > 0) {
-            HookLog.i(
-                TAG,
-                "Installed $installedChecks precise hotword permission checks; " +
-                    "MANAGE_ASSISTANT_AUDIO remains blocked",
-            )
+            HookLog.i(TAG, "Installed $installedChecks hotword permission checks")
         } else {
             HookLog.w(TAG, "No supported permission-manager check was found")
         }
@@ -121,146 +107,71 @@ internal object OkGoogleHotwordCompatibilityHooker {
         }
     }
 
-    private fun isPermissionCheckMethod(method: Method): Boolean {
-        if (method.returnType != Int::class.javaPrimitiveType) return false
-        if (method.name != "checkPermission" && method.name != "checkUidPermission") return false
-        return method.parameterTypes.any { it == String::class.java }
-    }
-
+    // Attribution and data-delivery checks must run through Android's full permission checker.
+    // Only handle known package/UID query signatures. Never infer identity from other arguments.
     private fun installPermissionCheckHook(method: Method): Boolean {
-        val paramTypes = method.parameterTypes
-        val stringIndices = paramTypes.indices.filter { paramTypes[it] == String::class.java }.toIntArray()
-        val intIndices = paramTypes.indices.filter {
-            paramTypes[it] == Int::class.javaPrimitiveType || paramTypes[it] == Int::class.javaObjectType
-        }.toIntArray()
-        val objIndices = paramTypes.indices.filter {
-            val type = paramTypes[it]
-            !type.isPrimitive && type != String::class.java && type != Int::class.javaObjectType
-        }.toIntArray()
+        if (method.returnType != Integer.TYPE) return false
+        val text = String::class.java
+        val byUid = when (method.name) {
+            "checkUidPermission" -> {
+                val types = method.parameterTypes
+                if (!types.contentEquals(arrayOf(Integer.TYPE, text, Integer.TYPE)) &&
+                    !types.contentEquals(arrayOf(Integer.TYPE, text, text))) return false
+                true
+            }
+            "checkPermission" -> {
+                if (!method.parameterTypes.contentEquals(arrayOf(text, text, text, Integer.TYPE))) return false
+                false
+            }
+            else -> return false
+        }
         return runCatching {
             ModernHookBridge.hookInterceptor(method) { chain ->
-                val permission = try {
-                    permissionToBypass(chain, stringIndices, objIndices, intIndices)
-                } catch (error: Throwable) {
-                    HookLog.w(TAG, "Hotword permission callback failed", error)
-                    null
+                val permission = chain.getArg(1) as? String
+                if (permission !in hotwordPermissions ||
+                    (!byUid && chain.getArg(0) != GOOGLE_APP_PACKAGE)) return@hookInterceptor chain.proceed()
+                val verified = try {
+                    val target = chain.getArg(if (byUid) 0 else 3) as Int
+                    verifiedGoogleQuery(target, byUid)
+                } catch (error: Exception) {
+                    HookLog.w(TAG, "Hotword identity unavailable", error)
+                    false
                 }
-                if (permission != null) PERMISSION_GRANTED else chain.proceed()
+                if (!verified) return@hookInterceptor chain.proceed()
+                if (loggedFirstCheck.compareAndSet(false, true)) {
+                    HookLog.i(TAG, "Active: verified Google hotword query $permission")
+                }
+                PERMISSION_GRANTED
             }
-            true
         }.onFailure {
             HookLog.w(TAG, "Failed to hook ${method.declaringClass.name}#${method.name}", it)
-        }.getOrDefault(false)
+        }.isSuccess
     }
 
-    private fun permissionToBypass(
-        chain: XposedInterface.Chain,
-        stringIndices: IntArray,
-        objIndices: IntArray,
-        intIndices: IntArray,
-    ): String? {
-        var permission: String? = null
-        for (index in stringIndices) {
-            val argument = chain.getArg(index) as? String ?: continue
-            if (argument in hotwordPermissions) {
-                permission = argument
-                break
-            }
+    private fun verifiedGoogleQuery(target: Int, byUid: Boolean): Boolean {
+        if (target < 0) return false
+        val caller = Binder.getCallingUid()
+        if (byUid && caller != Process.SYSTEM_UID && caller != target) return false
+        val system = AssistantRuntime.findSystemContext() ?: return false
+        val user = when {
+            byUid -> UserHandle.getUserHandleForUid(target)
+            target == 0 -> Process.myUserHandle()
+            else -> UserHandle::class.java.getMethod("of", Integer.TYPE).invoke(null, target) as UserHandle
         }
-        // Most system permission checks are unrelated; return without boxing primitive args or allocating a list.
-        if (permission == null) return null
-        for (index in stringIndices) {
-            if (chain.getArg(index) == GOOGLE_APP_PACKAGE) {
-                logFirstPackageBypass(permission)
-                return permission
-            }
+        val context = if (user == Process.myUserHandle()) system else {
+            Context::class.java.getMethod("createContextAsUser", UserHandle::class.java, Integer.TYPE)
+                .invoke(system, user, 0) as Context
         }
-        for (index in objIndices) {
-            val argument = chain.getArg(index) ?: continue
-            val pkg = extractPackageName(argument) ?: continue
-            if (pkg == GOOGLE_APP_PACKAGE) {
-                logFirstPackageBypass(permission)
-                return permission
-            }
-            return null
+        val pm = context.packageManager
+        val app = try {
+            pm.getApplicationInfo(GOOGLE_APP_PACKAGE, 0)
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+            return false
         }
-        val owner = chain.thisObject
-        for (index in intIndices) {
-            val uid = chain.getArg(index) as? Int ?: continue
-            if (isGoogleUid(uid, owner)) {
-                logFirstUidBypass(permission)
-                return permission
-            }
-        }
-        return null
-    }
-
-    private fun logFirstPackageBypass(permission: String) {
-        if (loggedFirstPackageBypass.compareAndSet(false, true)) {
-            HookLog.i(TAG, "Active: allowed verified Google hotword check $permission")
-        }
-    }
-
-    private fun logFirstUidBypass(permission: String) {
-        if (loggedFirstUidBypass.compareAndSet(false, true)) {
-            HookLog.i(TAG, "Active: allowed verified Google hotword UID check $permission")
-        }
-    }
-
-    private fun isGoogleUid(uid: Int, owner: Any?): Boolean {
-        if (uid <= 0 || uid % 100_000 < Process.FIRST_APPLICATION_UID) return false
-        val now = SystemClock.elapsedRealtime()
-        googleUidCache[uid]?.let { cached ->
-            if (now < cached.expiresAtMs) return cached.isGoogle
-        }
-        // An unavailable boot-time context is unresolved, not a negative package lookup.
-        val context = AssistantRuntime.systemContext
-            ?: AssistantRuntime.findContext(owner)?.also {
-                AssistantRuntime.systemContext = it.applicationContext ?: it
-            }
-            ?: return false
-        val packages = context.packageManager.getPackagesForUid(uid) ?: return false
-        val matched = packages.contains(GOOGLE_APP_PACKAGE)
-        googleUidCache[uid] = CachedUidResult(matched, now + UID_CACHE_TTL_MS)
-        return matched
-    }
-
-    private fun extractPackageName(value: Any): String? {
-        if (value is AttributionSource) return value.packageName
-        val extractor = packageNameExtractors.computeIfAbsent(value.javaClass, ::resolvePackageNameExtractor)
-        return extractor(value)
-    }
-
-    private fun resolvePackageNameExtractor(cls: Class<*>): (Any) -> String? {
-        var pkgField: Field? = null
-        var current: Class<*>? = cls
-        while (current != null && pkgField == null) {
-            for (field in current.declaredFields) {
-                if (field.name == "packageName" && field.type == String::class.java) {
-                    if (runCatching { field.isAccessible = true }.isSuccess) pkgField = field
-                    break
-                }
-            }
-            current = current.superclass
-        }
-        var pkgMethod: Method? = null
-        current = cls
-        while (current != null && pkgMethod == null) {
-            for (method in current.declaredMethods) {
-                if (method.name == "getPackageName" && method.parameterCount == 0 && method.returnType == String::class.java) {
-                    if (runCatching { method.isAccessible = true }.isSuccess) pkgMethod = method
-                    break
-                }
-            }
-            current = current.superclass
-        }
-        val fieldRef = pkgField
-        val methodRef = pkgMethod
-        if (fieldRef == null && methodRef == null) return { null }
-        return { target ->
-            (fieldRef?.let { runCatching { it.get(target) as? String }.getOrNull() })
-                ?: (methodRef?.let { runCatching { it.invoke(target) as? String }.getOrNull() })
-        }
+        if (!app.enabled || app.flags and ApplicationInfo.FLAG_SYSTEM == 0) return false
+        if (UserHandle.getUserHandleForUid(app.uid) != user || (byUid && app.uid != target)) return false
+        if (caller != Process.SYSTEM_UID && caller != app.uid) return false
+        return pm.getPackagesForUid(app.uid)?.singleOrNull() == GOOGLE_APP_PACKAGE
     }
 
     private fun isEnabledAtProcessStart(): Boolean = runCatching {

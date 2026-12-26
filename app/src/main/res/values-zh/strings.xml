@@ -33,6 +33,7 @@
     <string name="companion_update_required">需要更新附属模块才能使用相关功能</string>
     <string name="companion_ready">已安装并启用</string>
     <string name="companion_pending">已安装，重启设备生效</string>
+    <string name="companion_unverified">暂时无法确认组件状态，稍后点按重试</string>
     <string name="companion_check_failed">检测失败：%1$s</string>
 
     <string name="home_system">系统版本</string>

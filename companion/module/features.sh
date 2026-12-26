@@ -2,17 +2,20 @@
 # Hey Google, Android Auto and Live Caption are mirrored from the APK switches; Google systemization stays on.
 # Configuration is parsed as data, never sourced as root shell code.
 load_features() {
-    hey=0
-    auto=0
-    caption=0
-    [ -f "$1" ] || return 0
-    while IFS= read -r line; do
+    hey='' auto='' caption=''
+    [ -s "$1" ] && [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
-            hey=0) hey=0 ;; hey=1) hey=1 ;;
-            auto=0) auto=0 ;; auto=1) auto=1 ;;
-            caption=0) caption=0 ;; caption=1) caption=1 ;;
+            hey=[01]) [ -z "$hey" ] || return 1; hey=${line#*=} ;;
+            auto=[01]) [ -z "$auto" ] || return 1; auto=${line#*=} ;;
+            caption=[01]) [ -z "$caption" ] || return 1; caption=${line#*=} ;;
+            *) return 1 ;;
         esac
-    done < "$1"
+    done < "$1" || return 1
+    # Upgrades from before Rev 13 have no caption setting.
+    caption=${caption:-0}
+    [ -n "$hey" ] && [ -n "$auto" ]
 }
 save_features() {
     printf 'hey=%s\nauto=%s\ncaption=%s\n' "$hey" "$auto" "$caption" > "$1.tmp" && chmod 0600 "$1.tmp" && mv -f "$1.tmp" "$1"
@@ -21,8 +24,10 @@ save_features() {
 # Called before mounts, or on the new module directory during installation.
 # Disabled payloads stay outside system/ so they can be restored without downloads.
 select_payload() {
-    enabled=$1; relative=$2
-    active="$MODDIR/$relative"; parked="$MODDIR/optional/$relative"
+    local enabled=$1 relative=$2 source target
+    local active="$MODDIR/$relative" parked="$MODDIR/optional/$relative"
+    # A dangling link fails -e and must not be mistaken for a missing payload.
+    [ ! -L "$active" ] && [ ! -L "$parked" ] || return 1
     if [ "$enabled" = 1 ]; then source=$parked; target=$active
     else source=$active; target=$parked; fi
     [ -e "$source" ] || return 0
@@ -35,7 +40,7 @@ select_payload() {
 read_pkg_dump() {
     pkg_ver='' pkg_flags='' pkg_pflags=''
     pkg_info=$(set -o pipefail
-        dumpsys -t 10 package "$1" 2>/dev/null |
+        dumpsys -t "${2:-10}" package "$1" 2>/dev/null |
             sed -n '
                 /^[[:space:]]*Hidden system packages:/,$d
                 /^[[:space:]]*versionName=/p
@@ -204,6 +209,17 @@ select_group() {
         select_payload "$enabled_group" "$item" || return 1
     done
 }
+# MediaTek firmware supplies its own enrollment stack, if supported.
+is_mediatek() {
+    local prop value
+    for prop in ro.board.platform ro.hardware ro.soc.manufacturer; do
+        value=$(getprop "$prop" 2>/dev/null)
+        case "$value" in
+            [Mm][Tt][0-9]*|[Mm][Tt][Kk]*|[Mm][Ee][Dd][Ii][Aa][Tt][Ee][Kk]*) return 0 ;;
+        esac
+    done
+    return 1
+}
 has_enrollment() {
     local file
     for file in system/product/priv-app/CoogleEnrollmentXGoogle/HotwordEnrollmentXGoogleHEXAGON_WIDEBAND.apk \
@@ -238,15 +254,17 @@ restore_odm_labels() {
     done
 }
 apply_features() {
+    local bundled=$hey
     changed=0
+    [ "$hey" = 1 ] && is_mediatek && bundled=0
     select_payload 1 system/priv-app/GoogleQuickSearchBox || return 1
     set -- system/product/priv-app/CoogleEnrollmentXGoogle \
         system/product/priv-app/CoogleEnrollmentYGoogle \
         system/framework/com.android.hotwordenrollment.common.util.jar \
         system/etc/sysconfig/coogle-hotword-library.xml \
         system/odm/etc/resourcemanager.xml
-    select_group "$hey" "$@" || return 1
-    if [ "$hey" = 1 ] && ! has_enrollment; then
+    select_group "$bundled" "$@" || return 1
+    if [ "$bundled" = 1 ] && ! has_enrollment; then
         hey=0
         select_group 0 "$@" || return 1
     fi

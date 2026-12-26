@@ -60,7 +60,8 @@ private fun resolveDialogTexts(state: CoogleState): DialogTexts {
     }
     val message = when (state.dialog) {
         DialogKind.COMPANION -> when {
-            state.companionChecking || state.companionError.isNotEmpty() || state.companion == CompanionState.MISMATCH ->
+            state.companionChecking || state.companionError.isNotEmpty() ||
+                state.companion == CompanionState.MISMATCH || state.companion == CompanionState.UNVERIFIED ->
                 companionSummaryText(state)
             else -> state.detectorSummary?.let { stringResource(it) }
         }

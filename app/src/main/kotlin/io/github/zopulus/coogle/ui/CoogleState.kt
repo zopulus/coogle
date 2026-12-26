@@ -2,6 +2,7 @@ package io.github.zopulus.coogle.ui
 
 import androidx.annotation.StringRes
 import io.github.zopulus.coogle.AppUpdateInfo
+import io.github.zopulus.coogle.CompanionSettings
 import io.github.zopulus.coogle.FeaturePolicy
 import io.github.zopulus.coogle.FeatureScopes
 import io.github.zopulus.coogle.R
@@ -14,6 +15,7 @@ enum class CompanionState(@StringRes val summaryRes: Int) {
     UPDATE_AVAILABLE(R.string.companion_update_available),
     READY(R.string.companion_ready),
     MISMATCH(R.string.companion_mismatch),
+    UNVERIFIED(R.string.companion_unverified),
     PENDING(R.string.companion_pending)
 }
 
@@ -42,13 +44,11 @@ data class CoogleState(
     val dialog: DialogKind = DialogKind.NONE,
     val dialogText: String = "",
 ) {
-    private val companionReadyForFeatures: Boolean get() = companion == CompanionState.READY ||
-        companion == CompanionState.PENDING || companion == CompanionState.MISMATCH || companion == CompanionState.UPDATE_AVAILABLE
     val controlsEnabled: Boolean get() = connected == true && !busy && !restarting
     val canInteract: Boolean get() = controlsEnabled && !scopePending
     fun canChangeFeature(key: String, enabled: Boolean): Boolean =
         controlsEnabled &&
-            (!FeaturePolicy.requiresCompanion(key) || !enabled || companionReadyForFeatures)
+            (!FeaturePolicy.requiresCompanion(key) || !enabled || CompanionSettings.installed(companion.name))
 
     @get:StringRes val heySummaryRes: Int get() = if (companion == CompanionState.UNKNOWN || companion == CompanionState.MISSING)
         R.string.pref_hey_google_summary_need_companion else R.string.pref_hey_google_summary
@@ -78,13 +78,13 @@ data class CoogleState(
 
     @get:StringRes val companionDialogTitleRes: Int get() = when (companion) {
         CompanionState.UPDATE_REQUIRED, CompanionState.UPDATE_AVAILABLE -> R.string.dialog_update_companion_title
-        CompanionState.READY, CompanionState.PENDING, CompanionState.MISMATCH, CompanionState.DISABLED -> R.string.dialog_reinstall_companion_title
+        CompanionState.READY, CompanionState.PENDING, CompanionState.MISMATCH, CompanionState.UNVERIFIED, CompanionState.DISABLED -> R.string.dialog_reinstall_companion_title
         CompanionState.UNKNOWN, CompanionState.MISSING -> R.string.dialog_install_companion_title
     }
 
     @get:StringRes val companionConfirmRes: Int get() = when (companion) {
         CompanionState.UPDATE_REQUIRED, CompanionState.UPDATE_AVAILABLE -> R.string.dialog_confirm_update_companion
-        CompanionState.READY, CompanionState.PENDING, CompanionState.MISMATCH, CompanionState.DISABLED -> R.string.dialog_confirm_reinstall_companion
+        CompanionState.READY, CompanionState.PENDING, CompanionState.MISMATCH, CompanionState.UNVERIFIED, CompanionState.DISABLED -> R.string.dialog_confirm_reinstall_companion
         CompanionState.UNKNOWN, CompanionState.MISSING -> R.string.dialog_confirm_install_companion
     }
 

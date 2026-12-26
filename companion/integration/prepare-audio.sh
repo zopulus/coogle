@@ -26,6 +26,7 @@ EOF
 }
 
 . "$MODDIR/features.sh" || exit 1
+is_mediatek && exit 0
 SIGNAL_FP=$(signal_fingerprint "$FINGERPRINT")
 prepare_signal_model() {
     signal_mode='' scan_error=0
@@ -88,7 +89,7 @@ prepare_signal_model() {
     fi
 }
 
-prepare_signal_model
+prepare_signal_model || exit 1
 
 if [ -n "$FINGERPRINT" ] && [ "$(cat "$MODDIR/audio-fingerprint" 2>/dev/null)" = "$FINGERPRINT" ]; then
     exit 0
