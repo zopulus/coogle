@@ -16,6 +16,9 @@ public final class FeatureConfig {
     private static final int BIT_GALLERY_LENS = 1 << 9;
     private static final int BIT_ANDROID_AUTO = 1 << 10;
     private static final int BIT_LIVE_CAPTION = 1 << 11;
+    private static final int BIT_PRIVACY_LOCATION = 1 << 12;
+    private static final int BIT_PRIVACY_NETWORK = 1 << 13;
+    private static final int BIT_PRIVACY_PHONE_NUMBER = 1 << 14;
 
     private static volatile SharedPreferences preferences;
     private static volatile int cachedBits = readBits(null);
@@ -52,6 +55,9 @@ public final class FeatureConfig {
         if (requested(settings, FeaturePolicy.QUICK_ENTRIES)) bits |= BIT_QUICK_ENTRIES;
         if (requested(settings, FeaturePolicy.ACTION_BUTTON_LENS)) bits |= BIT_ACTION_BUTTON_LENS;
         if (requested(settings, FeaturePolicy.GALLERY_LENS)) bits |= BIT_GALLERY_LENS;
+        if (requested(settings, FeaturePolicy.PRIVACY_LOCATION)) bits |= BIT_PRIVACY_LOCATION;
+        if (requested(settings, FeaturePolicy.PRIVACY_NETWORK)) bits |= BIT_PRIVACY_NETWORK;
+        if (requested(settings, FeaturePolicy.PRIVACY_PHONE_NUMBER)) bits |= BIT_PRIVACY_PHONE_NUMBER;
         if (settings != null && settings.getBoolean("companion_ready", false)) {
             if (requested(settings, FeaturePolicy.HEY_GOOGLE) && !settings.getBoolean("hey_blocked", false))
                 bits |= BIT_HEY_GOOGLE;
@@ -77,6 +83,9 @@ public final class FeatureConfig {
             case FeaturePolicy.GALLERY_LENS -> BIT_GALLERY_LENS;
             case FeaturePolicy.ANDROID_AUTO -> BIT_ANDROID_AUTO;
             case FeaturePolicy.LIVE_CAPTION -> BIT_LIVE_CAPTION;
+            case FeaturePolicy.PRIVACY_LOCATION -> BIT_PRIVACY_LOCATION;
+            case FeaturePolicy.PRIVACY_NETWORK -> BIT_PRIVACY_NETWORK;
+            case FeaturePolicy.PRIVACY_PHONE_NUMBER -> BIT_PRIVACY_PHONE_NUMBER;
             default -> 0;
         };
         return (cachedBits & bit) != 0;

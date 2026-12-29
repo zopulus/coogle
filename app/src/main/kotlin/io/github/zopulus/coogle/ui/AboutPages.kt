@@ -100,7 +100,12 @@ import io.github.zopulus.coogle.BuildConfig
 import io.github.zopulus.coogle.R
 import kotlin.math.roundToInt
 
-internal enum class SubPage { NONE, ABOUT, OPEN_SOURCE }
+internal enum class SubPage(val depth: Int, val parent: SubPage?) {
+    NONE(0, null),
+    PRIVACY(1, NONE),
+    ABOUT(1, NONE),
+    OPEN_SOURCE(2, ABOUT),
+}
 
 private const val GITHUB_REPO_URL = AppUpdateChecker.GITHUB_REPO_URL
 private const val AFDIAN_SPONSOR_URL = "https://afdian.com/a/zopulus/plan"
@@ -879,7 +884,7 @@ private fun MaterialOpenSourcePage(
 }
 
 @Composable
-private fun MaterialSubPageScaffold(
+internal fun MaterialSubPageScaffold(
     title: String,
     onBack: () -> Unit,
     content: @Composable () -> Unit,

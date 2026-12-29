@@ -11,7 +11,7 @@ import java.util.Set;
 
 /** One pending request, made only when the user turns a feature on. */
 final class ScopeRequests {
-    record Result(Integer error, Set<String> granted) {}
+    record Result(Integer error, Set<String> granted, boolean rebootRequired) {}
     private static final long TIMEOUT_MS = 60_000;
     private final Handler main;
     private Runnable timeout;
@@ -44,7 +44,9 @@ final class ScopeRequests {
                             try {
                                 var verified = service.getScope();
                                 complete(token, verified.containsAll(required)
-                                        ? null : R.string.err_scope_not_all_approved, verified, done);
+                                        ? null : R.string.err_scope_not_all_approved, verified, done,
+                                        (missing.contains("system") && verified.contains("system"))
+                                                || (missing.contains(FeatureScopes.PHONE) && verified.contains(FeatureScopes.PHONE)));
                             } catch (RuntimeException failure) {
                                 complete(token, R.string.err_scope_verify_failed, null, done);
                             }
@@ -60,9 +62,14 @@ final class ScopeRequests {
         });
     }
 
-    private synchronized void complete(long token, Integer errorRes, List<String> granted, Consumer<Result> done) {
+    private void complete(long token, Integer errorRes, List<String> granted, Consumer<Result> done) {
+        complete(token, errorRes, granted, done, false);
+    }
+
+    private synchronized void complete(long token, Integer errorRes, List<String> granted,
+                                       Consumer<Result> done, boolean rebootRequired) {
         if (!active(token)) return;
         cancel();
-        done.accept(new Result(errorRes, granted == null ? null : Set.copyOf(granted)));
+        done.accept(new Result(errorRes, granted == null ? null : Set.copyOf(granted), rebootRequired));
     }
 }

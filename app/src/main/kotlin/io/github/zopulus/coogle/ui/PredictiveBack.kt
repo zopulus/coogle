@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -315,7 +316,19 @@ internal fun CooglePredictiveBackStack(
     val currentOnPop by rememberUpdatedState(onPop)
     val currentStyle by rememberUpdatedState(style)
 
-    val depthAnim = remember { Animatable(currentPage.ordinal.toFloat()) }
+    var depth1Branch by remember {
+        mutableStateOf(
+            when {
+                currentPage.depth == 1 -> currentPage
+                currentPage.depth == 2 -> currentPage.parent ?: SubPage.ABOUT
+                else -> SubPage.ABOUT
+            }
+        )
+    }
+    if (currentPage.depth == 1) depth1Branch = currentPage
+    else if (currentPage.depth == 2 && currentPage.parent != null) depth1Branch = currentPage.parent
+
+    val depthAnim = remember { Animatable(currentPage.depth.toFloat()) }
     var gestureActive by remember { mutableStateOf(false) }
     var gestureVisualActive by remember { mutableStateOf(false) }
     var commitReleaseProgress by remember { mutableFloatStateOf(-1f) }
@@ -331,7 +344,7 @@ internal fun CooglePredictiveBackStack(
         settleJob = null
         settleTargetPage = null
         commitReleaseProgress = -1f
-        val target = currentPage.ordinal.toFloat()
+        val target = currentPage.depth.toFloat()
         if (abs(depthAnim.value - target) > 0.0005f) {
             gestureVisualActive = false
             val spec = if (currentStyle == UiStyle.COUI) {
@@ -345,9 +358,9 @@ internal fun CooglePredictiveBackStack(
 
     PredictiveBackHandler(enabled = backEnabled && currentPage != SubPage.NONE) { events ->
         val originPage = currentPage
-        val backTarget = if (originPage == SubPage.OPEN_SOURCE) SubPage.ABOUT else SubPage.NONE
-        val originDepth = originPage.ordinal.toFloat()
-        val targetDepth = backTarget.ordinal.toFloat()
+        val backTarget = originPage.parent ?: SubPage.NONE
+        val originDepth = originPage.depth.toFloat()
+        val targetDepth = backTarget.depth.toFloat()
         val resumeAnchor = if (depthAnim.isRunning || settleJob?.isActive == true) {
             (originDepth - depthAnim.value).coerceIn(0f, COLOROS_BACK_MAX_DRAG_PROGRESS)
         } else {
@@ -382,7 +395,7 @@ internal fun CooglePredictiveBackStack(
             commitReleaseProgress = if (progressed) releaseProgress else -1f
             settleTargetPage = backTarget
             lateinit var launched: Job
-            launched = scope.launch {
+            launched = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     if (currentStyle == UiStyle.COUI) {
                         if (progressed) {
@@ -413,6 +426,7 @@ internal fun CooglePredictiveBackStack(
                 }
             }
             settleJob = launched
+            launched.start()
             gestureActive = false
             currentOnPop()
         } catch (cancelled: CancellationException) {
@@ -421,7 +435,7 @@ internal fun CooglePredictiveBackStack(
             commitReleaseProgress = -1f
             settleTargetPage = originPage
             lateinit var launched: Job
-            launched = scope.launch {
+            launched = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     if (currentProgress > COLOROS_SPRING_VISIBILITY_THRESHOLD) {
                         if (currentStyle == UiStyle.COUI) {
@@ -447,6 +461,7 @@ internal fun CooglePredictiveBackStack(
                 }
             }
             settleJob = launched
+            launched.start()
             gestureActive = false
             throw cancelled
         }
@@ -455,29 +470,34 @@ internal fun CooglePredictiveBackStack(
     // Only compose the 1 settled page when idle, or the 2 adjacent pages while moving between levels.
     val visiblePages by remember {
         derivedStateOf {
+            fun pageAtDepth(level: Int): SubPage = when (level) {
+                0 -> SubPage.NONE
+                1 -> depth1Branch
+                else -> SubPage.OPEN_SOURCE
+            }
             val d = depthAnim.value.coerceIn(0f, 2f)
             val lower = floor(d).toInt().coerceIn(0, 2)
             val frac = d - lower.toFloat()
             if (frac <= 0.001f) {
-                listOf(SubPage.entries[lower])
+                listOf(pageAtDepth(lower))
             } else if (frac >= 0.999f) {
-                listOf(SubPage.entries[(lower + 1).coerceAtMost(2)])
+                listOf(pageAtDepth((lower + 1).coerceAtMost(2)))
             } else {
-                listOf(SubPage.entries[lower], SubPage.entries[(lower + 1).coerceAtMost(2)])
+                listOf(pageAtDepth(lower), pageAtDepth((lower + 1).coerceAtMost(2)))
             }
         }
     }
     val currentTargetPage by rememberUpdatedState(currentPage)
     val inMotion by remember {
         derivedStateOf {
-            gestureActive || depthAnim.isRunning || abs(depthAnim.value - currentTargetPage.ordinal.toFloat()) > 0.001f
+            gestureActive || depthAnim.isRunning || abs(depthAnim.value - currentTargetPage.depth.toFloat()) > 0.001f
         }
     }
 
     Box(modifier.fillMaxSize()) {
         visiblePages.forEach { page ->
             key(page) {
-                val pageDepth = page.ordinal.toFloat()
+                val pageDepth = page.depth.toFloat()
                 val blocked = inMotion || page != currentPage
                 val motionModifier = if (inMotion) {
                     Modifier

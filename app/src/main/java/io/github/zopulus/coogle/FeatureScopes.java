@@ -8,6 +8,7 @@ import java.util.List;
 public final class FeatureScopes {
     private static final String GOOGLE = "com.google.android.googlequicksearchbox";
     static final String WIRELESS_SETTINGS = "com.oplus.wirelesssettings";
+    public static final String PHONE = "com.android.phone";
 
     public static List<String> required(String feature) {
         return switch (feature) {
@@ -23,6 +24,9 @@ public final class FeatureScopes {
             case FeaturePolicy.GALLERY_LENS -> List.of(GOOGLE, GoogleAppFeatureHooks.GALLERY, "com.oplus.camera");
             case FeaturePolicy.WALLET -> List.of("system", "com.android.systemui", "com.google.android.apps.walletnfcrel");
             case FeaturePolicy.QUICK_ENTRIES -> List.of("com.android.systemui", "com.oplus.wallpapers");
+            case FeaturePolicy.PRIVACY_LOCATION -> List.of("system");
+            case FeaturePolicy.PRIVACY_NETWORK -> List.of("system", PHONE);
+            case FeaturePolicy.PRIVACY_PHONE_NUMBER -> List.of(PHONE);
             default -> List.of();
         };
     }
@@ -30,6 +34,9 @@ public final class FeatureScopes {
     /** Reload the affected packages only. Quick entries are installed at System UI startup. */
     public static List<String> reloadTargets(String feature) {
         if (FeaturePolicy.requiresReboot(feature) || FeaturePolicy.requiresCompanion(feature)) return List.of();
+        if (FeaturePolicy.PRIVACY_LOCATION.equals(feature)
+                || FeaturePolicy.PRIVACY_NETWORK.equals(feature)
+                || FeaturePolicy.PRIVACY_PHONE_NUMBER.equals(feature)) return List.of();
         if (FeaturePolicy.WALLET.equals(feature)) return List.of("com.google.android.apps.walletnfcrel");
         return required(feature);
     }

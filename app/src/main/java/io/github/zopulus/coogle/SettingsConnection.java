@@ -35,7 +35,7 @@ final class SettingsConnection {
         if (pendingResult != null && pendingResult.source() == service) {
             PendingScopeResult result = pendingResult;
             pendingResult = null;
-            value.onScopeResult(result.feature(), result.result().error(), result.result().granted());
+            value.onScopeResult(result.feature(), result.result().error(), result.result().granted(), result.result().rebootRequired());
         }
     }
 
@@ -93,7 +93,7 @@ final class SettingsConnection {
                     return;
                 }
                 target.onScopePending(false);
-                target.onScopeResult(feature, result.error(), result.granted());
+                target.onScopeResult(feature, result.error(), result.granted(), result.rebootRequired());
             }
         });
     }

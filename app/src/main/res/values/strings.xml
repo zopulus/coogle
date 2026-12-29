@@ -24,6 +24,7 @@
     <string name="scope_name_gesture">Gestures</string>
     <string name="scope_name_wirelesssettings">Connection &amp; sharing</string>
     <string name="scope_name_wallpapers">Wallpapers</string>
+    <string name="scope_name_phone">Phone Services</string>
 
     <string name="pref_companion_title">Companion module</string>
     <string name="companion_checking">Checking…</string>
@@ -75,7 +76,6 @@
 
     <string name="group_other_settings">Other settings</string>
     <string name="group_appearance">Appearance &amp; entry</string>
-    <string name="pref_restart_scopes_summary">Close scoped apps to reload module settings</string>
     <string name="pref_ui_style_title">UI style</string>
     <string name="pref_ui_style_summary">Choose the app interface style</string>
     <string name="pref_hide_icon_title">Hide launcher icon</string>
@@ -155,6 +155,7 @@
 
     <string name="err_scope_request_incomplete">Scope request was not completed. Select the required apps manually in LSPosed and try again.</string>
     <string name="err_scope_request_failed">Unable to request scopes. Check the LSPosed connection and select the required apps manually.</string>
+    <string name="scope_partial_reboot">Restart your device to apply the system scopes already granted.</string>
     <string name="err_scope_not_all_approved">Not all required scopes were approved. Select the required apps in LSPosed and try again.</string>
     <string name="err_scope_verify_failed">Unable to verify scopes. Check the LSPosed connection and try again.</string>
     <string name="err_scope_invalid_package">Invalid scope package name; restart aborted.</string>
@@ -233,4 +234,16 @@
     <string name="detector_unknown">Hotword status unavailable</string>
     <string name="err_companion_recovery">Settings could not be fully restored. Reopen Coogle and check the companion switches.</string>
     <string name="err_live_caption_signature">Unexpected signature for Android System Intelligence or Private Compute Services. System installation blocked.</string>
+    <string name="pref_privacy_title">Google privacy</string>
+    <string name="pref_privacy_summary">Limit Google services\' access to device privacy info</string>
+    <string name="privacy_group_restrictions">Privacy restrictions</string>
+    <string name="pref_privacy_location_title">Limit real location</string>
+    <string name="pref_privacy_location_summary">Restrict GPS, network, cached, and passive location</string>
+    <string name="pref_privacy_network_title">Limit network environment</string>
+    <string name="pref_privacy_network_summary">Restrict nearby Wi-Fi, cell info, and radio country</string>
+    <string name="pref_privacy_phone_title">Limit phone number</string>
+    <string name="pref_privacy_phone_summary">Restrict device phone number access</string>
+    <string name="info_privacy_location_message">Blocks Google services (GMS, GSF, Play Store, Google app, Chrome, Maps, Earth, YouTube, Gemini, and Photos) from receiving GPS, network, fused, cached, passive, geofence, and GNSS data via system services.</string>
+    <string name="info_privacy_network_message">Restricts nearby Wi-Fi scan results, BSSID/SSID details, Wi-Fi RTT, Wi-Fi country code, cell info, ServiceState location fields, and network country ISO for the targeted Google apps.</string>
+    <string name="info_privacy_phone_message">Limits access to phone numbers and SIM subscription numbers for the selected Google apps.</string>
 </resources>

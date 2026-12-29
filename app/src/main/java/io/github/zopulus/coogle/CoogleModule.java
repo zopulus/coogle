@@ -24,6 +24,7 @@ public final class CoogleModule extends XposedModule {
         MigrationEntry.hookSystem(param.getClassLoader());
         SearchBarFeatureHook.install(hooks, param.getClassLoader());
         SignalModelHooks.install(hooks, param.getClassLoader());
+        PrivacySystemHooks.install(hooks, param.getClassLoader());
         hooks.info("SYSTEM native assistant and hotword initialization complete");
     }
 
@@ -51,6 +52,9 @@ public final class CoogleModule extends XposedModule {
                 GalleryPhotoHooks.install(hooks, loader);
             }
             case FeatureScopes.WIRELESS_SETTINGS -> WirelessSettingsHooks.install(hooks, loader, appInfo.sourceDir, cacheDataDir(appInfo));
+            case FeatureScopes.PHONE -> {
+                if (FeatureScopes.PHONE.equals(processName)) PrivacyTelephonyHooks.install(hooks, loader);
+            }
             case "com.android.settings" -> {
                 SettingsHooks.installGoogleSettingsEntry(hooks, loader);
                 MigrationEntry.hookPackage(packageName, loader);
@@ -86,7 +90,8 @@ public final class CoogleModule extends XposedModule {
                  "com.oplus.gesture",
                  "com.oplus.wallpapers",
                  "com.android.launcher",
-                 "com.google.android.apps.walletnfcrel" -> true;
+                 "com.google.android.apps.walletnfcrel",
+                 FeatureScopes.PHONE -> true;
             default -> false;
         };
     }

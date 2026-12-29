@@ -219,10 +219,7 @@ fun CoogleScreen(
     var subPage by rememberSaveable { mutableStateOf(SubPage.NONE) }
     var subPageDialogOpen by remember { mutableStateOf(false) }
     val popSubPage = {
-        subPage = when (subPage) {
-            SubPage.OPEN_SOURCE -> SubPage.ABOUT
-            else -> SubPage.NONE
-        }
+        subPage = subPage.parent ?: SubPage.NONE
     }
     CoogleTheme(style) {
         val overlayBackdrop = if (style == UiStyle.COUI) rememberPageBackdrop() else null
@@ -260,6 +257,7 @@ fun CoogleScreen(
                                 onIconVisibility = onIconVisibility,
                                 onCompanion = onCompanion,
                                 onInfo = onInfo,
+                                onPrivacy = { subPage = SubPage.PRIVACY },
                                 onAbout = { subPage = SubPage.ABOUT },
                                 onRestart = onRestart,
                                 onUiStyle = onUiStyle,
@@ -275,11 +273,19 @@ fun CoogleScreen(
                                 onIconVisibility = onIconVisibility,
                                 onCompanion = onCompanion,
                                 onInfo = onInfo,
+                                onPrivacy = { subPage = SubPage.PRIVACY },
                                 onAbout = { subPage = SubPage.ABOUT },
                                 onRestart = onRestart,
                                 onUiStyle = onUiStyle,
                             )
                         }
+                        SubPage.PRIVACY -> PrivacyPage(
+                            state = state,
+                            onBack = popSubPage,
+                            onSetting = onSetting,
+                            onGrantMissingScopes = onGrantMissingScopes,
+                            onInfo = onInfo,
+                        )
                         SubPage.ABOUT -> AboutPage(
                             checkingUpdate = state.checkingUpdate,
                             autoCheckUpdate = state.autoCheckUpdate,
@@ -341,6 +347,7 @@ private fun CouiCoogleApp(
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
+    onPrivacy: () -> Unit,
     onAbout: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
@@ -411,9 +418,10 @@ private fun CouiCoogleApp(
                                 state = state,
                                 bottomBarPadding = bottomBarPadding,
                                 onSetting = onSetting,
+                                onPrivacy = onPrivacy,
                                 onCompanion = onCompanion,
                                 onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
-                                onRestart = { onInfo(DialogKind.RESTART) },
+                                onRestart = onRestart,
                                 onUiStyle = onUiStyle,
                                 onIconVisibility = onIconVisibility,
                                 onAbout = onAbout,
@@ -717,6 +725,7 @@ private fun CouiSettingsTab(
     state: CoogleState,
     bottomBarPadding: PaddingValues,
     onSetting: (String, Boolean) -> Unit,
+    onPrivacy: () -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
@@ -727,10 +736,13 @@ private fun CouiSettingsTab(
     val listState = rememberLazyListState()
     CouiPageScaffold(
         title = stringResource(R.string.tab_settings),
+        showRestart = true,
+        restartEnabled = state.controlsEnabled,
+        onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         CouiPageList(listState, pagePadding.withBottomBar(bottomBarPadding), scrollBehavior) {
             couiGroup("group_other_settings", R.string.group_other_settings, horizontalPadding) {
-                otherSettingsRows(state, onSetting, onCompanion, onCompanionInfo, onRestart)
+                otherSettingsRows(state, onSetting, onPrivacy, onCompanion, onCompanionInfo)
             }
             couiGroup("group_appearance", R.string.group_appearance, horizontalPadding) {
                 appearanceRows(state, onUiStyle, onIconVisibility, onAbout)
@@ -739,7 +751,7 @@ private fun CouiSettingsTab(
     }
 }
 
-private fun LazyListScope.couiGroup(
+internal fun LazyListScope.couiGroup(
     key: String,
     titleRes: Int?,
     horizontalPadding: Dp,
@@ -778,6 +790,7 @@ private fun MaterialCoogleApp(
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
+    onPrivacy: () -> Unit,
     onAbout: () -> Unit,
     onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
@@ -838,10 +851,8 @@ private fun MaterialCoogleApp(
                     containerColor = background,
                     scrollBehavior = bar,
                     actions = {
-                        if (tab == MainTab.HOME || tab == MainTab.FEATURES) {
-                            IconButton(onClick = onRestart, enabled = state.controlsEnabled) {
-                                MaterialControlIcon(ControlIcons.Restart, restartLabel, state.controlsEnabled)
-                            }
+                        IconButton(onClick = onRestart, enabled = state.controlsEnabled) {
+                            MaterialControlIcon(ControlIcons.Restart, restartLabel, state.controlsEnabled)
                         }
                     },
                 )
@@ -868,9 +879,9 @@ private fun MaterialCoogleApp(
                         modifier = bodyModifier,
                         state = state,
                         onSetting = onSetting,
+                        onPrivacy = onPrivacy,
                         onCompanion = onCompanion,
                         onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
-                        onRestart = { onInfo(DialogKind.RESTART) },
                         onUiStyle = onUiStyle,
                         onIconVisibility = onIconVisibility,
                         onAbout = onAbout,
@@ -1068,9 +1079,9 @@ private fun MaterialSettingsTab(
     modifier: Modifier,
     state: CoogleState,
     onSetting: (String, Boolean) -> Unit,
+    onPrivacy: () -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
-    onRestart: () -> Unit,
     onUiStyle: (UiStyle) -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onAbout: () -> Unit,
@@ -1081,7 +1092,7 @@ private fun MaterialSettingsTab(
             .padding(horizontal = 16.dp),
     ) {
         MaterialGroup(stringResource(R.string.group_other_settings)) {
-            otherSettingsRows(state, onSetting, onCompanion, onCompanionInfo, onRestart)
+            otherSettingsRows(state, onSetting, onPrivacy, onCompanion, onCompanionInfo)
         }
         MaterialGroup(stringResource(R.string.group_appearance)) {
             appearanceRows(state, onUiStyle, onIconVisibility, onAbout)
@@ -1171,9 +1182,9 @@ private fun SettingsGroupBuilder.otherFeatureRows(
 private fun SettingsGroupBuilder.otherSettingsRows(
     state: CoogleState,
     onSetting: (String, Boolean) -> Unit,
+    onPrivacy: () -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
-    onRestart: () -> Unit,
 ) {
     val available = state.controlsEnabled
     item(FeaturePolicy.GMS) { index, count ->
@@ -1188,6 +1199,16 @@ private fun SettingsGroupBuilder.otherSettingsRows(
             stringResource(R.string.pref_google_entry_title), stringResource(R.string.pref_google_entry_summary),
             state, onSetting)
     }
+    item("google_privacy") { index, count ->
+        val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_privacy_coui) else ControlIcons.Shield
+        val missing = state.privacyMissingScopes
+        val summary = if (missing.isEmpty()) stringResource(R.string.pref_privacy_summary)
+        else stringResource(R.string.summary_missing_scopes, formatScopeList(missing))
+        SettingRow(index, count, icon,
+            stringResource(R.string.pref_privacy_title),
+            summary,
+            onClick = onPrivacy)
+    }
     item("companion_manage") { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Layers else ControlIcons.OutlinedExtension
         SettingRow(index, count, icon,
@@ -1196,14 +1217,6 @@ private fun SettingsGroupBuilder.otherSettingsRows(
             enabled = available,
             onClick = onCompanion,
             onInfo = onCompanionInfo)
-    }
-    item("restart_scopes") { index, count ->
-        val icon = if (LocalUiStyle.current == UiStyle.COUI) COUIIcons.Refresh else ControlIcons.Restart
-        SettingRow(index, count, icon,
-            stringResource(R.string.action_restart_scopes),
-            stringResource(R.string.pref_restart_scopes_summary),
-            enabled = available,
-            onClick = onRestart)
     }
 }
 
@@ -1259,7 +1272,7 @@ internal fun companionSummaryText(state: CoogleState): String = when {
 }
 
 @Composable
-private fun FeatureToggle(index: Int, count: Int, key: String, icon: ImageVector, title: String, summary: String,
+internal fun FeatureToggle(index: Int, count: Int, key: String, icon: ImageVector, title: String, summary: String,
     state: CoogleState, onSetting: (String, Boolean) -> Unit, onInfo: (() -> Unit)? = null) {
     val pending = state.pendingChanges[key]
     val checked = pending ?: state.features[key]
@@ -1285,6 +1298,7 @@ internal fun formatScopeList(packages: List<String>): String {
             "com.oplus.wirelesssettings" -> stringResource(R.string.scope_name_wirelesssettings)
             "com.oplus.wallpapers" -> stringResource(R.string.scope_name_wallpapers)
             "com.google.android.apps.walletnfcrel" -> stringResource(R.string.pref_wallet_title)
+            "com.android.phone" -> stringResource(R.string.scope_name_phone)
             else -> pkg
         }
     }.joinToString(separator)
@@ -1464,7 +1478,7 @@ private fun CouiInfoArrowPreference(
 }
 
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     index: Int,
     count: Int,
     icon: ImageVector,

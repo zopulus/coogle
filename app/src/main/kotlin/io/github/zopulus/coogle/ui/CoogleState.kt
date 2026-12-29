@@ -19,7 +19,11 @@ enum class CompanionState(@StringRes val summaryRes: Int) {
     PENDING(R.string.companion_pending)
 }
 
-enum class DialogKind { NONE, COMPANION, COMPANION_INFO, HEY_GOOGLE_INFO, LIVE_CAPTION_INFO, INSTALLED, RESTART, HIDE_ICON, ERROR, ROOT_REQUIRED }
+enum class DialogKind {
+    NONE, COMPANION, COMPANION_INFO, HEY_GOOGLE_INFO, LIVE_CAPTION_INFO,
+    PRIVACY_LOCATION_INFO, PRIVACY_NETWORK_INFO, PRIVACY_PHONE_INFO,
+    INSTALLED, RESTART, HIDE_ICON, ERROR, ROOT_REQUIRED
+}
 
 data class CoogleState(
     val connected: Boolean? = null,
@@ -70,6 +74,12 @@ data class CoogleState(
         }
     }
 
+    val privacyMissingScopes: List<String> get() = buildList {
+        for (key in privacyKeys) {
+            for (pkg in missingScopesFor(key)) if (pkg !in this) add(pkg)
+        }
+    }
+
     val enabledFeatureCount: Int get() =
         featuresPageKeys.count { features[it] == true }
 
@@ -89,6 +99,11 @@ data class CoogleState(
     }
 
     companion object {
+        val privacyKeys = listOf(
+            FeaturePolicy.PRIVACY_LOCATION,
+            FeaturePolicy.PRIVACY_NETWORK,
+            FeaturePolicy.PRIVACY_PHONE_NUMBER,
+        )
         private val featuresPageKeys = listOf(
             FeaturePolicy.HEY_GOOGLE,
             FeaturePolicy.NAVIGATION,
@@ -101,6 +116,6 @@ data class CoogleState(
             FeaturePolicy.LIVE_CAPTION,
             FeaturePolicy.QUICK_ENTRIES,
         )
-        val featureKeys = featuresPageKeys + listOf(FeaturePolicy.GMS, FeaturePolicy.GOOGLE_ENTRY)
+        val featureKeys = featuresPageKeys + privacyKeys + listOf(FeaturePolicy.GMS, FeaturePolicy.GOOGLE_ENTRY)
     }
 }

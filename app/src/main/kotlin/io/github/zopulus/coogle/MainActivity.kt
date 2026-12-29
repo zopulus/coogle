@@ -249,16 +249,21 @@ class MainActivity : ComponentActivity() {
         if (!isDestroyed) state = state.copy(scopePending = pending)
     }
 
-    fun onScopeResult(key: String?, errorRes: Int?, granted: Set<String>?) {
+    fun onScopeResult(key: String?, errorRes: Int?, granted: Set<String>?, rebootRequired: Boolean) {
         if (isDestroyed) return
         if (granted != null) {
             scopeRead++
             state = state.copy(grantedScopes = granted)
         } else refreshScopes()
         when {
-            errorRes != null -> error(getString(errorRes))
-            key == null -> Toast.makeText(this, R.string.toast_scopes_granted, Toast.LENGTH_SHORT).show()
-            effectiveState().canChangeFeature(key, true) -> saveSetting(key, true)
+            errorRes != null -> {
+                val message = getString(errorRes)
+                error(if (rebootRequired) message + "\n" + getString(R.string.scope_partial_reboot) else message)
+            }
+            key == null -> showShortToast(getString(
+                if (rebootRequired) R.string.toast_system_reboot_needed else R.string.toast_scopes_granted
+            ))
+            effectiveState().canChangeFeature(key, true) -> saveSetting(key, true, rebootRequired)
         }
         while (!state.scopePending && queuedEnables.isNotEmpty()) {
             val next = queuedEnables.first()
@@ -267,7 +272,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveSetting(key: String, enabled: Boolean) {
+    private fun saveSetting(key: String, enabled: Boolean, rebootRequired: Boolean = false) {
         val settings = preferences ?: return
         if (key in pendingChanges) return
         val appContext = applicationContext
@@ -294,7 +299,7 @@ class MainActivity : ComponentActivity() {
                         if (supportState != null) confirmCompanion(supportState)
                         if (supportState == CompanionState.PENDING) {
                             showShortToast(getString(R.string.toast_companion_reboot_needed))
-                        } else if (FeaturePolicy.requiresReboot(key)) {
+                        } else if (FeaturePolicy.requiresReboot(key) || rebootRequired) {
                             showShortToast(getString(R.string.toast_system_reboot_needed))
                         } else {
                             val targets = FeatureScopes.reloadTargets(key)

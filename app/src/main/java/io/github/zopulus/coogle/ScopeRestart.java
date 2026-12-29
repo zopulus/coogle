@@ -9,7 +9,8 @@ final class ScopeRestart {
     static String command(List<String> packages, int user) throws IOException {
         StringBuilder command = new StringBuilder();
         for (String name : new LinkedHashSet<>(packages)) {
-            if ("system".equals(name) || BuildConfig.APPLICATION_ID.equals(name)) continue;
+            if ("system".equals(name) || "android".equals(name) || FeatureScopes.PHONE.equals(name)
+                    || "com.google.android.gms".equals(name) || BuildConfig.APPLICATION_ID.equals(name)) continue;
             if (!name.matches("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")) throw new UserException(R.string.err_scope_invalid_package);
             if ("com.android.systemui".equals(name))
                 command.append("for p in $(pidof com.android.systemui); do kill -TERM \"$p\" || exit 1; done; ");

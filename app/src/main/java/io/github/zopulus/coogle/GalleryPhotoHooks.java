@@ -21,29 +21,26 @@ final class GalleryPhotoHooks {
     static void install(HookInstaller hooks, ClassLoader loader) {
         if (!FeatureConfig.enabled(FeaturePolicy.GALLERY_LENS)) return;
         hooks.runAtomic("Gallery photo Lens recommendations unavailable", () -> {
-            Method query = featureQuery(loader);
-            boolean modern = query.getDeclaringClass().getName().equals(CLASSES + "r7e");
-            if (query.getReturnType() != boolean.class) throw new NoSuchMethodException(query.toString());
+            Binding binding = resolve(loader);
+            Method query = binding.query();
 
             Class<?> inputs = HookInstaller.target(loader, PHOTO_PAGE + "viewmodel.inputarguments.PhotoInputArgumentsViewModel");
             Class<?> fragmentActivity = HookInstaller.target(loader, "androidx.fragment.app.FragmentActivity");
             Method readInputs = inputs.getDeclaredMethod("m", fragmentActivity, Intent.class, Bundle.class);
-            Class<?> wrapper = HookInstaller.target(loader, CLASSES + (modern ? "v3u" : "spp"));
+            Class<?> wrapper = HookInstaller.target(loader, CLASSES + binding.wrapper());
             Class<?> lifecycle = HookInstaller.target(loader, "androidx.lifecycle.Lifecycle");
-            Class<?> callback = HookInstaller.target(loader, CLASSES + (modern ? "e960$a" : "me00$a"));
+            Class<?> callback = HookInstaller.target(loader, CLASSES + binding.callback());
             Method checkLens = wrapper.getDeclaredMethod("Q", lifecycle, callback);
             ThreadLocal<Boolean> readingPhotoInputs = new ThreadLocal<>();
             AtomicBoolean lensAppAvailable = new AtomicBoolean();
 
-            var buildFactories = HookInstaller.target(loader, CLASSES + (modern ? "as40" : "t9z")).getDeclaredMethod("invoke");
-            var skipGoogleFactories = HookInstaller.target(loader, CLASSES + (modern ? "nr40" : "g9z")).getDeclaredMethod("invoke");
-            Class<?> passScan = HookInstaller.target(loader, modern ? CLASSES + "ptp" : PHOTO_PAGE
-                    + "viewmodel.funcRecommend.factory.GooglePassScanFuncFactory");
+            var buildFactories = HookInstaller.target(loader, CLASSES + binding.build()).getDeclaredMethod("invoke");
+            var skipGoogleFactories = HookInstaller.target(loader, CLASSES + binding.skip()).getDeclaredMethod("invoke");
+            Class<?> passScan = HookInstaller.target(loader, binding.pass());
             ThreadLocal<boolean[]> buildingFactories = new ThreadLocal<>();
 
-            Class<?> observer = HookInstaller.target(loader, modern ? CLASSES + "lz40" : PHOTO_PAGE
-                    + "ui.section.intelliRecommend.PhotoIntelliFuncSection$subscribeLiveDataFromViewModel$1");
-            Class<?> result = HookInstaller.target(loader, CLASSES + (modern ? "oqn" : "j3k"));
+            Class<?> observer = HookInstaller.target(loader, binding.observer());
+            Class<?> result = HookInstaller.target(loader, CLASSES + binding.result());
             var render = observer.getDeclaredMethod("invoke", result);
             Field status = result.getField("a");
             Field imageKey = result.getField("b");
@@ -124,15 +121,31 @@ final class GalleryPhotoHooks {
         });
     }
 
-    private static Method featureQuery(ClassLoader loader) throws ReflectiveOperationException {
-        // Gallery 17.31.8 reuses older class names for unrelated types. Match the method too.
-        try {
-            return HookInstaller.target(loader, CLASSES + "r7e")
-                    .getDeclaredMethod("c", int.class, String.class, boolean.class);
-        } catch (ClassNotFoundException | NoSuchMethodException older) {
-            return HookInstaller.target(loader, CLASSES + "exb")
-                    .getDeclaredMethod("c", int.class, String.class, boolean.class);
+    private record Binding(Method query, String wrapper, String callback, String build,
+                           String skip, String pass, String observer, String result) {}
+
+    // Reused class names are insufficient. Check the method signature before selecting a layout.
+    private static Binding resolve(ClassLoader loader) throws ReflectiveOperationException {
+        for (String owner : new String[]{"g8e", "r7e", "exb"}) {
+            try {
+                Method query = HookInstaller.target(loader, CLASSES + owner)
+                        .getDeclaredMethod("c", int.class, String.class, boolean.class);
+                if (query.getReturnType() != boolean.class) continue;
+                return switch (owner) {
+                    case "g8e" -> new Binding(query, "z5u", "dc60$a", "xu40", "ku40",
+                            CLASSES + "rvp", CLASSES + "k250", "qsn");
+                    case "r7e" -> new Binding(query, "v3u", "e960$a", "as40", "nr40",
+                            CLASSES + "ptp", CLASSES + "lz40", "oqn");
+                    default -> new Binding(query, "spp", "me00$a", "t9z", "g9z",
+                            PHOTO_PAGE + "viewmodel.funcRecommend.factory.GooglePassScanFuncFactory",
+                            PHOTO_PAGE + "ui.section.intelliRecommend.PhotoIntelliFuncSection$subscribeLiveDataFromViewModel$1",
+                            "j3k");
+                };
+            } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+                // Try the next known gallery layout.
+            }
         }
+        throw new NoSuchMethodException("Unsupported Gallery Lens feature query");
     }
 
     private static final Intent LENS_INTENT = new Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE);

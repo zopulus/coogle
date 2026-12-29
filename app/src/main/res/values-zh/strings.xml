@@ -24,6 +24,7 @@
     <string name="scope_name_gesture">手势体感</string>
     <string name="scope_name_wirelesssettings">连接与共享</string>
     <string name="scope_name_wallpapers">壁纸与个性化</string>
+    <string name="scope_name_phone">电话服务</string>
 
     <string name="pref_companion_title">附属模块</string>
     <string name="companion_checking">正在检测…</string>
@@ -75,7 +76,6 @@
 
     <string name="group_other_settings">其他设置</string>
     <string name="group_appearance">外观与入口</string>
-    <string name="pref_restart_scopes_summary">关闭已勾选的作用域应用以重载配置</string>
     <string name="pref_ui_style_title">界面风格</string>
     <string name="pref_ui_style_summary">选择应用的界面风格</string>
     <string name="pref_hide_icon_title">隐藏桌面图标</string>
@@ -155,6 +155,7 @@
 
     <string name="err_scope_request_incomplete">作用域请求未完成，请在 LSPosed 中手动勾选对应应用后重试。</string>
     <string name="err_scope_request_failed">无法请求作用域，请检查 LSPosed 连接并手动勾选对应应用。</string>
+    <string name="scope_partial_reboot">已授权的系统作用域需重启设备后生效。</string>
     <string name="err_scope_not_all_approved">所需作用域未全部批准，请在 LSPosed 中勾选对应应用后重试。</string>
     <string name="err_scope_verify_failed">无法确认作用域，请检查 LSPosed 连接后重试。</string>
     <string name="err_scope_invalid_package">作用域包名无效，未执行重启。</string>
@@ -233,4 +234,16 @@
     <string name="detector_unknown">暂时无法读取语音检测状态</string>
     <string name="err_companion_recovery">设置未能完全恢复，请重新打开 Coogle 并核对附属模块开关。</string>
     <string name="err_live_caption_signature">Android System Intelligence 或 Private Compute Services 签名不受信任，已阻止固化。</string>
+    <string name="pref_privacy_title">Google 隐私保护</string>
+    <string name="pref_privacy_summary">限制 Google 服务获取设备隐私信息</string>
+    <string name="privacy_group_restrictions">隐私限制</string>
+    <string name="pref_privacy_location_title">限制真实定位</string>
+    <string name="pref_privacy_location_summary">限制 GPS、网络、历史及被动定位</string>
+    <string name="pref_privacy_network_title">限制网络环境信息</string>
+    <string name="pref_privacy_network_summary">限制附近 Wi-Fi、基站及网络国家代码</string>
+    <string name="pref_privacy_phone_title">限制手机号码</string>
+    <string name="pref_privacy_phone_summary">限制获取设备中的手机号码</string>
+    <string name="info_privacy_location_message">在系统服务层限制 Google 相关应用（GMS、GSF、Play 商店、Google、Chrome、地图、地球、YouTube、Gemini、相册）获取 GPS、网络、融合、历史、被动定位、地理围栏及 GNSS 原始数据。</string>
+    <string name="info_privacy_network_message">限制上述 Google 应用获取附近 Wi-Fi 扫描结果、BSSID/SSID 等敏感连接信息、Wi-Fi RTT、Wi-Fi 国家代码、基站信息、ServiceState 位置字段及网络国家代码。</string>
+    <string name="info_privacy_phone_message">对上述 Google 应用返回空的本机号码（Line1/MSISDN/IMPU）并移除 SubscriptionInfo 中的号码字段。</string>
 </resources>
