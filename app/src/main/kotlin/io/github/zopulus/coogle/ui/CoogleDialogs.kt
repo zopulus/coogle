@@ -64,7 +64,8 @@ private fun resolveDialogTexts(state: CoogleState): DialogTexts {
     val message = when (state.dialog) {
         DialogKind.COMPANION -> when {
             state.companionChecking || state.companionError.isNotEmpty() ||
-                state.companion == CompanionState.MISMATCH || state.companion == CompanionState.UNVERIFIED ->
+                state.companion == CompanionState.MISMATCH || state.companion == CompanionState.UNVERIFIED ||
+                    state.companion == CompanionState.AUDIO_WARNING ->
                 companionSummaryText(state)
             else -> state.detectorSummary?.let { stringResource(it) }
         }
@@ -91,7 +92,7 @@ private fun resolveDialogTexts(state: CoogleState): DialogTexts {
         else -> R.string.dialog_confirm_ok
     })
     val confirmEnabled = when (state.dialog) {
-        DialogKind.RESTART -> state.canInteract && state.pendingChanges.isEmpty()
+        DialogKind.RESTART -> state.canRestartScopes
         DialogKind.COMPANION -> state.canInteract && !state.companionChecking
         else -> !state.busy && !state.restarting
     }

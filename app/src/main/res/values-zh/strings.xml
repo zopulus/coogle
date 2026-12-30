@@ -6,6 +6,7 @@
     <string name="tab_features">功能</string>
     <string name="tab_settings">设置</string>
     <string name="action_restart_scopes">重启作用域</string>
+    <string name="action_retry_scopes">重新检查作用域</string>
     <string name="action_grant_scopes">补全</string>
 
     <string name="status_active">已激活</string>
@@ -34,6 +35,7 @@
     <string name="companion_update_required">需要更新附属模块才能使用相关功能</string>
     <string name="companion_ready">已安装并启用</string>
     <string name="companion_pending">已安装，重启设备生效</string>
+    <string name="companion_audio_warning">Hey Google 音频配置未应用，请检查附属模块</string>
     <string name="companion_unverified">暂时无法确认组件状态，稍后点按重试</string>
     <string name="companion_check_failed">检测失败：%1$s</string>
 
@@ -110,7 +112,7 @@
     <string name="info_companion_message">提供 Google、Android Auto 与实时字幕组件系统化及 Hey Google 唤醒支持。\n\n点击安装或更新，重启后生效。</string>
     <string name="info_hey_google_message">补全系统级语音唤醒权限与声纹组件，需先安装并启用附属模块。\n\n修改开关后需重启设备生效。使用时请将默认语音助理设为 Google，并在 Google 设置中开启 Voice Match。</string>
     <string name="info_live_caption_message">需先安装 Android System Intelligence 与 Private Compute Services，并安装启用附属模块。\n\n修改开关后需重启设备生效。首次开启后请在实时字幕设置中下载语音包。</string>
-    <string name="dialog_restart_message">重启目标作用域会关闭 LSPosed 中已勾选的应用，系统界面可能短暂重载。之后请重新打开对应应用。\n\n系统框架及 Hey Google 组件配置需要重启设备才能生效。操作会请求 Root 授权。</string>
+    <string name="dialog_restart_message">会关闭已勾选的目标应用，系统界面可能短暂重载。请随后重新打开这些应用。\n\n此操作需要 Root 权限。首次勾选系统框架或电话服务，以及更改 Hey Google 组件配置后，请重启设备。</string>
     <string name="dialog_installed_disabled">附属模块已安装，但尚未启用。请在 KernelSU 中启用附属模块后重启设备。</string>
     <string name="dialog_installed_hey_google">附属模块已安装，请重启设备完成挂载，再在 Google 设置中开启 Voice Match。</string>
     <string name="dialog_installed_default">附属模块已安装，请重启设备完成挂载。</string>
@@ -243,7 +245,7 @@
     <string name="pref_privacy_network_summary">限制附近 Wi-Fi、基站及网络国家代码</string>
     <string name="pref_privacy_phone_title">限制手机号码</string>
     <string name="pref_privacy_phone_summary">限制获取设备中的手机号码</string>
-    <string name="info_privacy_location_message">在系统服务层限制 Google 相关应用（GMS、GSF、Play 商店、Google、Chrome、地图、地球、YouTube、Gemini、相册）获取 GPS、网络、融合、历史、被动定位、地理围栏及 GNSS 原始数据。</string>
-    <string name="info_privacy_network_message">限制上述 Google 应用获取附近 Wi-Fi 扫描结果、BSSID/SSID 等敏感连接信息、Wi-Fi RTT、Wi-Fi 国家代码、基站信息、ServiceState 位置字段及网络国家代码。</string>
-    <string name="info_privacy_phone_message">对上述 Google 应用返回空的本机号码（Line1/MSISDN/IMPU）并移除 SubscriptionInfo 中的号码字段。</string>
+    <string name="info_privacy_location_message">限制 Google Play 服务、Google 服务框架、Play 商店、Google、Chrome、地图、地球、YouTube、YouTube Music、Gemini 和 Google 相册获取系统定位、地理围栏及 GNSS 数据。地图和导航等功能可能受影响。\n\n此开关不会更改 IP 地址或账号地区。紧急状态下保留原有行为。</string>
+    <string name="info_privacy_network_message">限制 Google 相关应用读取附近 Wi-Fi、SSID 和 BSSID、Wi-Fi 测距、基站位置及网络国家代码。网络连接及 IP 地址不变。</string>
+    <string name="info_privacy_phone_message">限制 Google 相关应用从电话服务和 SIM 卡订阅信息中读取本机号码。不会删除 Google 账号中已有的号码。</string>
 </resources>

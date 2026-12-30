@@ -1,8 +1,8 @@
 #!/system/bin/sh
 # Reconcile systemized priv-app directories before the selected metamodule mounts them.
 prepare_privapp_dir() {
-    app_dir=$1; nomount_active=$2
-    [ -d "$app_dir" ] || return 1
+    local app_dir=$1 nomount_active=$2
+    [ -d "$app_dir" ] && [ ! -L "$app_dir" ] && [ ! -L "$app_dir/.replace" ] || return 1
     if [ "$nomount_active" = 1 ]; then
         rm -f "$app_dir/.replace"
     else

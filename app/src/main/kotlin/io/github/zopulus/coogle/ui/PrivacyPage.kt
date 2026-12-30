@@ -57,11 +57,11 @@ private fun CouiPrivacyPage(
         onBack = onBack,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         CouiPageList(listState, pagePadding, scrollBehavior) {
-            if (state.connected == true && missing.isNotEmpty()) {
+            if (state.connected == true && (state.scopeReadFailed || missing.isNotEmpty())) {
                 item(key = "privacy_missing_scopes") {
                     TopTips(
-                        text = stringResource(R.string.summary_missing_scopes, formatScopeList(missing)),
-                        actionText = stringResource(R.string.action_grant_scopes),
+                        text = scopeWarning(state, missing),
+                        actionText = scopeActionLabel(state),
                         onAction = { if (canGrant) onGrantMissingScopes(missing) },
                         modifier = Modifier.padding(horizontal = horizontalPadding).padding(bottom = 16.dp),
                     )
@@ -88,14 +88,14 @@ private fun MaterialPrivacyPage(
         title = stringResource(R.string.pref_privacy_title),
         onBack = onBack,
     ) {
-        if (state.connected == true && missing.isNotEmpty()) {
+        if (state.connected == true && (state.scopeReadFailed || missing.isNotEmpty())) {
             Spacer(Modifier.height(8.dp))
             MaterialSettingRow(
                 index = 0,
                 count = 1,
                 icon = ControlIcons.OutlinedExtension,
-                title = stringResource(R.string.summary_missing_scopes, formatScopeList(missing)),
-                summary = stringResource(R.string.action_grant_scopes),
+                title = scopeWarning(state, missing),
+                summary = scopeActionLabel(state),
                 onClick = { onGrantMissingScopes(missing) },
                 enabled = canGrant,
             )

@@ -18,7 +18,20 @@ final class SettingsConnection {
     private static boolean scopeInFlight;
     private static PendingScopeResult pendingResult;
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static final ScopeRequests scopes = new ScopeRequests(main);
+    private static final ScopeRequests scopes = new ScopeRequests(main, SettingsConnection::lateGrant);
+
+    private static void lateGrant(XposedService source) {
+        main.post(() -> {
+            synchronized (SettingsConnection.class) {
+                MainActivity target = activity.get();
+                if (source == service && target != null && !target.isDestroyed()) target.refreshScopes();
+            }
+        });
+    }
+
+    static boolean confirmLateGrants(java.util.Set<String> granted) {
+        return scopes.confirmLateGrants(granted);
+    }
 
     static synchronized void connect(MainActivity value) {
         if (!registered) {

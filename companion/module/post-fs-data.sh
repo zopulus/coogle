@@ -1,5 +1,10 @@
 #!/system/bin/sh
 MODDIR=${0%/*}
+# Only a pause created by abort_boot belongs to us. Respect a manual or backend pause.
+if [ -f "$MODDIR/skip_mount" ] && [ ! -f "$MODDIR/component-error" ]; then
+    rm -f "$MODDIR/applied-boot-id" "$MODDIR/applied-features.conf" || exit 1
+    exit 0
+fi
 # Publish the boot ID last. A failed write must not leave last boot's choices usable.
 abort_boot() {
     rm -f "$MODDIR/applied-boot-id" "$MODDIR/applied-features.conf"

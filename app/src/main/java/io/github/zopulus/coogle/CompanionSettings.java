@@ -140,7 +140,7 @@ public final class CompanionSettings {
     }
     public static boolean installed(String state) {
         return switch (state) {
-            case "MISMATCH", "READY", "PENDING", "UNVERIFIED", "UPDATE_AVAILABLE" -> true;
+            case "MISMATCH", "READY", "PENDING", "UNVERIFIED", "AUDIO_WARNING", "UPDATE_AVAILABLE" -> true;
             default -> false;
         };
     }

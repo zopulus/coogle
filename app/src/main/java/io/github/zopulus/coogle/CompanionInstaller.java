@@ -156,21 +156,20 @@ final class CompanionInstaller {
                     else
                         config=applied-features.conf
                         health=READY
-                        if ! runtime_status; then
-                            if [ "$recheck" = 1 ] && [ "$r" -ge 15 ] && [ -f "$d/status.sh" ]; then
-                                /system/bin/sh "$d/status.sh" >/dev/null 2>&1
-                                runtime_status || health=UNVERIFIED
-                            else
-                                health=UNVERIFIED
-                            fi
+                        if [ "$recheck" = 1 ] && [ "$r" -ge 15 ] && grep -Eq '^(auto|caption)=1$' "$d/$config"; then
+                            /system/bin/sh "$d/status.sh" >/dev/null 2>&1 || health=UNVERIFIED
                         fi
+                        runtime_status || health=UNVERIFIED
                         [ "$auto_state" != failed ] || auto_ok=0
                         [ "$caption_state" != failed ] || caption_ok=0
                         if [ "$requested" != "$applied" ] ||
                            { [ "$auto_ok" = 0 ] && [ "$auto_state" != off ]; } ||
                            { [ "$caption_ok" = 0 ] && [ "$caption_state" != off ]; }; then echo MISMATCH
+                        elif [ "$health" != READY ]; then echo "$health"
+                        elif grep -qx hey=1 "$d/$config" &&
+                             grep -Eq '^(label-failed|io-failed|unsupported|missing|inherited-overlay)$' "$d/audio-state" 2>/dev/null; then echo AUDIO_WARNING
                         elif [ "$r" -lt %d ]; then echo UPDATE_AVAILABLE
-                        else echo "$health"; fi
+                        else echo READY; fi
                     fi
                 fi
                 """.formatted(DIR, DIR, DIR, REQUIRED_PAYLOAD_REVISION, BuildConfig.COMPANION_REVISION);
@@ -179,7 +178,7 @@ final class CompanionInstaller {
         output = output.trim();
         String state = output.substring(output.lastIndexOf('\n') + 1).trim();
         return switch (state) {
-            case "MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UNVERIFIED", "UPDATE_REQUIRED", "UPDATE_AVAILABLE" -> state;
+            case "MISSING", "DISABLED", "PENDING", "READY", "MISMATCH", "UNVERIFIED", "AUDIO_WARNING", "UPDATE_REQUIRED", "UPDATE_AVAILABLE" -> state;
             case "AUTO_NOT_INSTALLED" -> throw new UserException(R.string.err_android_auto_not_installed);
             case "AUTO_QUERY_FAILED" -> throw new UserException(R.string.err_android_auto_query);
             case "AUTO_STAGE_FAILED" -> throw new UserException(R.string.err_android_auto_stage);

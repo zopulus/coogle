@@ -4,6 +4,7 @@ import static io.github.zopulus.coogle.PrivacyReflect.*;
 
 import android.content.Context;
 import android.location.Location;
+import android.location.LocationRequest;
 import android.net.NetworkCapabilities;
 import android.os.Binder;
 import android.os.CancellationSignal;
@@ -119,6 +120,9 @@ final class PrivacySystemHooks {
                 boolean once = suffix.startsWith("GetCurrent");
                 Method delivery = findMethod(sub, "acceptLocationChange",
                         HookInstaller.target(loader, "android.location.LocationResult"));
+                Method request = once ? null : findOptionalMethod(loader, sub.getName(), "getRequest");
+                Method finish = once ? null : findOptionalMethod(loader, delivery.getReturnType().getName(),
+                        "onPostExecute", boolean.class);
                 hooks.install(delivery, chain -> {
                     if (!FeatureConfig.enabled(FeaturePolicy.PRIVACY_LOCATION)) return chain.proceed();
                     // The framework checks expiry before returning a pending delivery operation.
@@ -126,7 +130,9 @@ final class PrivacySystemHooks {
                     if (!once && operation == null) return null;
                     if (chain.getArg(0) != null && isTargetIdentity(invokeNoArg(chain.getThisObject(), getIdentity))
                             && !isEmergencyHelperActive()) {
-                        return once ? chain.proceed(new Object[]{null}) : null;
+                        if (once) return chain.proceed(new Object[]{null});
+                        finishBlockedUpdate(chain.getThisObject(), request, operation, finish);
+                        return null;
                     }
                     return once ? chain.proceed() : operation;
                 });
@@ -154,12 +160,24 @@ final class PrivacySystemHooks {
             Method execute = findMethod(listener, "executeOperation",
                     HookInstaller.target(loader, "com.android.internal.listeners.ListenerExecutor$ListenerOperation"));
             hooks.install(execute, chain -> {
-                if (FeatureConfig.enabled(FeaturePolicy.PRIVACY_LOCATION) && reg.isInstance(chain.getThisObject())
+                if (reg.isInstance(chain.getThisObject()) && FeatureConfig.enabled(FeaturePolicy.PRIVACY_LOCATION)
                         && isTargetIdentity(invokeNoArg(chain.getThisObject(), getId))
                         && !isEmergencyHelperActive()) return null;
                 return chain.proceed();
             });
         });
+    }
+
+    // LocationRegistration counts accepted batches and removes bounded listeners in the
+    // success branch of onPostExecute. Skip onPreExecute (wake lock) and operate (delivery).
+    private static void finishBlockedUpdate(Object registration, Method request, Object operation, Method finish) {
+        if (finish == null || !(invokeNoArg(registration, request) instanceof LocationRequest value)
+                || value.getMaxUpdates() == Integer.MAX_VALUE) return;
+        try {
+            finish.invoke(operation, true);
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // Unknown OEM lifecycle. Keep the result private and leave cancellation to the framework.
+        }
     }
 
     private static void installCountryDetectorHooks(HookInstaller hooks, ClassLoader loader) {
@@ -257,7 +275,7 @@ final class PrivacySystemHooks {
             installClaimed(hooks, WIFI_HOOKED, "Privacy Wi-Fi hooks unavailable", () -> {
                 Class<?> wifiClass = HookInstaller.target(wifiLoader, "com.android.server.wifi.WifiServiceImpl");
                 Field contextField = findField(wifiClass, "mContext");
-                Object emptySlice = createEmptyWifiParceledListSlice(wifiLoader);
+                EmptyWifiResult emptySlice = wifiSliceFactory(wifiLoader);
                 Method wifiInfoMakeCopy = findOptionalMethod(wifiLoader,
                         "android.net.wifi.WifiInfo", "makeCopy", long.class);
                 for (Method m : wifiClass.getDeclaredMethods()) {
@@ -267,11 +285,12 @@ final class PrivacySystemHooks {
                     if (("getScanResults".equals(name) && params == 2)
                             || ("getConfiguredNetworks".equals(name) && params == 3)
                             || ("getPrivilegedConfiguredNetworks".equals(name) && params == 3)) {
-                        if (emptySlice == null || !m.getReturnType().isInstance(emptySlice)) continue;
+                        boolean list = m.getReturnType() == List.class;
+                        if (!list && (emptySlice == null || m.getReturnType() != emptySlice.type())) continue;
                         hooks.install(m, chain -> {
                             Object result = chain.proceed();
                             if (result != null && shouldBlockWifiNetwork(chain.getThisObject(), contextField, chain.getArg(0))) {
-                                return emptySlice;
+                                return list ? Collections.emptyList() : emptySlice.create();
                             }
                             return result;
                         });
@@ -340,7 +359,7 @@ final class PrivacySystemHooks {
                     if (m.isSynthetic() || m.isBridge() || Modifier.isAbstract(m.getModifiers())) continue;
                     String name = m.getName();
                     int params = m.getParameterCount();
-                    if ("getSingleScanResults".equals(name) && params == 2) {
+                    if ("getSingleScanResults".equals(name) && params == 2 && m.getReturnType() == List.class) {
                         hooks.install(m, chain -> {
                             Object result = chain.proceed();
                             if (result != null && shouldBlockWifiNetwork(chain.getThisObject(), contextField, chain.getArg(0))) {
@@ -348,7 +367,7 @@ final class PrivacySystemHooks {
                             }
                             return result;
                         });
-                    } else if ("getScanResults".equals(name) && params == 2) {
+                    } else if ("getScanResults".equals(name) && params == 2 && m.getReturnType() == boolean.class) {
                         hooks.install(m, chain -> {
                             if (shouldBlockWifiNetwork(chain.getThisObject(), contextField, chain.getArg(0))) {
                                 return Boolean.FALSE;
@@ -358,7 +377,7 @@ final class PrivacySystemHooks {
                     } else if ("getCachedScanData".equals(name) && params == 3) {
                         Class<?> callback = m.getParameterTypes()[2];
                         if (!callback.getName().equals("android.net.wifi.IScanDataListener")) continue;
-                        Object empty = scanData.newInstance(0, 0, 0, 0, Collections.emptyList());
+                        var empty = new EmptyWifiResult(scanData, 0, 0, 0, 0, Collections.emptyList());
                         filterWifiResult(hooks, m, contextField, 2, empty);
                     } else if (("startScan".equals(name) || "startBackgroundScan".equals(name)
                             || "startPnoScan".equals(name)) && params == 5) {
@@ -433,7 +452,7 @@ final class PrivacySystemHooks {
     }
 
     private static void filterWifiResult(HookInstaller hooks, Method method, Field field,
-                                         int callbackIndex, Object empty) {
+                                         int callbackIndex, EmptyWifiResult empty) {
         Class<?> callback = method.getParameterTypes()[callbackIndex];
         if (!callback.isInterface()) return;
         hooks.install(method, chain -> {
@@ -446,9 +465,9 @@ final class PrivacySystemHooks {
             Object[] args = chain.getArgs().toArray();
             args[callbackIndex] = PrivacyTargets.wrap(callback, args[callbackIndex], (name, values) -> {
                 if ("onResult".equals(name) && values != null && values.length > 0
-                        && empty.getClass().isInstance(values[0])
+                        && empty.type().isInstance(values[0])
                         && FeatureConfig.enabled(FeaturePolicy.PRIVACY_NETWORK)
-                        && !isEmergencyHelperActive()) values[0] = empty;
+                        && !isEmergencyHelperActive()) values[0] = empty.create();
                 return true;
             });
             return chain.proceed(args);
@@ -479,7 +498,8 @@ final class PrivacySystemHooks {
                         Object copy = chain.proceed(args);
                         // On PLK110, the service keeps this field for NETWORK_SETTINGS even when
                         // includeLocationInfo is false. Never mutate the service's source instance.
-                        if (copy != null && copy != args[0]) setSsid.invoke(copy, (Object) null);
+                        if (copy == caps) copy = new NetworkCapabilities(caps);
+                        if (copy != null) setSsid.invoke(copy, (Object) null);
                         return copy;
                     });
                 }
@@ -517,13 +537,26 @@ final class PrivacySystemHooks {
                 && !isEmergencyHelperActive();
     }
 
-    private static Object createEmptyWifiParceledListSlice(ClassLoader wifiLoader) {
+    // A parcelable may be single-use. Share constructor metadata, never the result across calls.
+    private record EmptyWifiResult(Constructor<?> constructor, Object... args) {
+        Class<?> type() { return constructor.getDeclaringClass(); }
+
+        Object create() {
+            try {
+                return constructor.newInstance(args);
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                return null;
+            }
+        }
+    }
+
+    private static EmptyWifiResult wifiSliceFactory(ClassLoader wifiLoader) {
         try {
             Class<?> cls = HookInstaller.target(wifiLoader,
                     "com.android.wifi.x.com.android.modules.utils.ParceledListSlice");
             Constructor<?> ctor = cls.getDeclaredConstructor(List.class);
             ctor.setAccessible(true);
-            return ctor.newInstance(Collections.emptyList());
+            return new EmptyWifiResult(ctor, Collections.emptyList());
         } catch (Throwable ignored) {
             return null;
         }

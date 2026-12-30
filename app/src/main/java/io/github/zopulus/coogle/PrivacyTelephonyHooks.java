@@ -151,11 +151,15 @@ final class PrivacyTelephonyHooks {
                 } else if (("getActiveSubscriptionInfoList".equals(name) && params == 3)
                         || ("getAvailableSubscriptionInfoList".equals(name) && params == 2)
                         || ("getAccessibleSubscriptionInfoList".equals(name) && params == 1)
-                        || ("getAllSubInfoList".equals(name) && params == 2)) {
+                        || ("getAllSubInfoList".equals(name) && params == 2)
+                        || ("getOpportunisticSubscriptions".equals(name) && params == 2)
+                        || ("getSubscriptionsInGroup".equals(name) && params == 3)) {
+                    int packageIndex = "getSubscriptionsInGroup".equals(name) ? 1 : 0;
+                    if (m.getParameterTypes()[packageIndex] != String.class) continue;
                     hooks.install(m, chain -> {
                         Object result = chain.proceed();
                         if (result instanceof List<?> list && !list.isEmpty()
-                                && shouldBlock(FeaturePolicy.PRIVACY_PHONE_NUMBER, chain.getThisObject(), contextField, chain.getArg(0))) {
+                                && shouldBlock(FeaturePolicy.PRIVACY_PHONE_NUMBER, chain.getThisObject(), contextField, chain.getArg(packageIndex))) {
                             return stripNumberList(list);
                         }
                         return result;

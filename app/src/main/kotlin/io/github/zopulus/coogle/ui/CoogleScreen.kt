@@ -146,6 +146,7 @@ import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
 import io.github.zopulus.coogle.BuildConfig
 import io.github.zopulus.coogle.FeaturePolicy
+import io.github.zopulus.coogle.FeatureScopes
 import io.github.zopulus.coogle.R
 import kotlinx.coroutines.launch
 
@@ -579,7 +580,7 @@ private fun CouiHomeTab(
         title = "Coogle",
         subtitle = stringResource(R.string.app_subtitle),
         showRestart = true,
-        restartEnabled = state.controlsEnabled,
+        restartEnabled = state.canRestartScopes,
         onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         val canInteract = state.canInteract
@@ -621,11 +622,11 @@ private fun CouiHomeTab(
                     )
                 }
             }
-            if (state.connected == true && missingAll.isNotEmpty()) {
+            if (state.connected == true && (state.scopeReadFailed || missingAll.isNotEmpty())) {
                 item(key = "missing_scopes") {
                     TopTips(
-                        text = stringResource(R.string.summary_missing_scopes, formatScopeList(missingAll)),
-                        actionText = stringResource(R.string.action_grant_scopes),
+                        text = scopeWarning(state, missingAll),
+                        actionText = scopeActionLabel(state),
                         onAction = { if (canInteract) onGrantMissingScopes(missingAll) },
                         modifier = Modifier.couiCardSpacing(horizontalPadding),
                     )
@@ -690,18 +691,18 @@ private fun CouiFeaturesTab(
     CouiPageScaffold(
         title = stringResource(R.string.tab_features),
         showRestart = true,
-        restartEnabled = state.controlsEnabled,
+        restartEnabled = state.canRestartScopes,
         onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         val canGrant = state.canInteract
         val missingAll = state.allMissingEnabledScopes
 
         CouiPageList(listState, pagePadding.withBottomBar(bottomBarPadding), scrollBehavior) {
-            if (state.connected == true && missingAll.isNotEmpty()) {
+            if (state.connected == true && (state.scopeReadFailed || missingAll.isNotEmpty())) {
                 item(key = "features_missing_scopes") {
                     TopTips(
-                        text = stringResource(R.string.summary_missing_scopes, formatScopeList(missingAll)),
-                        actionText = stringResource(R.string.action_grant_scopes),
+                        text = scopeWarning(state, missingAll),
+                        actionText = scopeActionLabel(state),
                         onAction = { if (canGrant) onGrantMissingScopes(missingAll) },
                         modifier = Modifier.couiCardSpacing(horizontalPadding),
                     )
@@ -737,7 +738,7 @@ private fun CouiSettingsTab(
     CouiPageScaffold(
         title = stringResource(R.string.tab_settings),
         showRestart = true,
-        restartEnabled = state.controlsEnabled,
+        restartEnabled = state.canRestartScopes,
         onRestart = onRestart,
     ) { pagePadding, scrollBehavior, horizontalPadding ->
         CouiPageList(listState, pagePadding.withBottomBar(bottomBarPadding), scrollBehavior) {
@@ -851,8 +852,8 @@ private fun MaterialCoogleApp(
                     containerColor = background,
                     scrollBehavior = bar,
                     actions = {
-                        IconButton(onClick = onRestart, enabled = state.controlsEnabled) {
-                            MaterialControlIcon(ControlIcons.Restart, restartLabel, state.controlsEnabled)
+                        IconButton(onClick = onRestart, enabled = state.canRestartScopes) {
+                            MaterialControlIcon(ControlIcons.Restart, restartLabel, state.canRestartScopes)
                         }
                     },
                 )
@@ -955,13 +956,13 @@ private fun MaterialHomeTab(
             )
         }
 
-        if (state.connected == true && missingAll.isNotEmpty()) {
+        if (state.connected == true && (state.scopeReadFailed || missingAll.isNotEmpty())) {
             MaterialSettingRow(
                 index = 0,
                 count = 1,
                 icon = ControlIcons.OutlinedExtension,
-                title = stringResource(R.string.summary_missing_scopes, formatScopeList(missingAll)),
-                summary = stringResource(R.string.action_grant_scopes),
+                title = scopeWarning(state, missingAll),
+                summary = scopeActionLabel(state),
                 onClick = { onGrantMissingScopes(missingAll) },
                 enabled = canInteract,
             )
@@ -1049,14 +1050,14 @@ private fun MaterialFeaturesTab(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
     ) {
-        if (state.connected == true && missingAll.isNotEmpty()) {
+        if (state.connected == true && (state.scopeReadFailed || missingAll.isNotEmpty())) {
             Spacer(Modifier.height(8.dp))
             MaterialSettingRow(
                 index = 0,
                 count = 1,
                 icon = ControlIcons.OutlinedExtension,
-                title = stringResource(R.string.summary_missing_scopes, formatScopeList(missingAll)),
-                summary = stringResource(R.string.action_grant_scopes),
+                title = scopeWarning(state, missingAll),
+                summary = scopeActionLabel(state),
                 onClick = { onGrantMissingScopes(missingAll) },
                 enabled = canGrant,
             )
@@ -1202,8 +1203,8 @@ private fun SettingsGroupBuilder.otherSettingsRows(
     item("google_privacy") { index, count ->
         val icon = if (LocalUiStyle.current == UiStyle.COUI) ImageVector.vectorResource(R.drawable.ic_privacy_coui) else ControlIcons.Shield
         val missing = state.privacyMissingScopes
-        val summary = if (missing.isEmpty()) stringResource(R.string.pref_privacy_summary)
-        else stringResource(R.string.summary_missing_scopes, formatScopeList(missing))
+        val summary = if (state.scopeReadFailed || missing.isNotEmpty()) scopeWarning(state, missing)
+        else stringResource(R.string.pref_privacy_summary)
         SettingRow(index, count, icon,
             stringResource(R.string.pref_privacy_title),
             summary,
@@ -1276,11 +1277,21 @@ internal fun FeatureToggle(index: Int, count: Int, key: String, icon: ImageVecto
     state: CoogleState, onSetting: (String, Boolean) -> Unit, onInfo: (() -> Unit)? = null) {
     val pending = state.pendingChanges[key]
     val checked = pending ?: state.features[key]
-    val missing = state.missingScopesFor(key)
-    val text = if (missing.isEmpty()) summary else stringResource(R.string.summary_missing_scopes, formatScopeList(missing))
+    val missing = if (pending == false) emptyList() else state.missingScopesFor(key)
+    val text = if (missing.isNotEmpty() || (state.scopeReadFailed && checked == true))
+        scopeWarning(state, missing) else summary
     ToggleRow(index, count, icon, title, text, checked, state.canChangeFeature(key, checked != true),
         { onSetting(key, it) }, pending != null, onInfo)
 }
+
+@Composable
+internal fun scopeWarning(state: CoogleState, packages: List<String>): String =
+    if (state.scopeReadFailed) stringResource(R.string.err_scope_verify_failed)
+    else stringResource(R.string.summary_missing_scopes, formatScopeList(packages))
+
+@Composable
+internal fun scopeActionLabel(state: CoogleState): String =
+    stringResource(if (state.scopeReadFailed) R.string.action_retry_scopes else R.string.action_grant_scopes)
 
 @Composable
 internal fun formatScopeList(packages: List<String>): String {
@@ -1298,7 +1309,7 @@ internal fun formatScopeList(packages: List<String>): String {
             "com.oplus.wirelesssettings" -> stringResource(R.string.scope_name_wirelesssettings)
             "com.oplus.wallpapers" -> stringResource(R.string.scope_name_wallpapers)
             "com.google.android.apps.walletnfcrel" -> stringResource(R.string.pref_wallet_title)
-            "com.android.phone" -> stringResource(R.string.scope_name_phone)
+            FeatureScopes.PHONE -> stringResource(R.string.scope_name_phone)
             else -> pkg
         }
     }.joinToString(separator)

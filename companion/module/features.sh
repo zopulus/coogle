@@ -38,11 +38,12 @@ select_payload() {
 # Keep package dumps off argv. Android sh uses an external printf.
 # Consume the full stream so pipefail can detect a failed package query.
 read_pkg_dump() {
-    pkg_ver='' pkg_flags='' pkg_pflags=''
+    pkg_ver='' pkg_flags='' pkg_pflags='' pkg_user=''
     pkg_info=$(set -o pipefail
         dumpsys -t "${2:-10}" package "$1" 2>/dev/null |
             sed -n '
                 /^[[:space:]]*Hidden system packages:/,$d
+                /^[[:space:]]*User [0-9][0-9]*:/p
                 /^[[:space:]]*versionName=/p
                 /^[[:space:]]*flags=\[/p
                 /^[[:space:]]*privateFlags=\[/p
@@ -51,6 +52,7 @@ read_pkg_dump() {
     ) || return 1
     while read -r field; do
         case "$field" in
+            "User ${check_user:-}:"*) pkg_user="$field" ;;
             versionName=*) pkg_ver=${field#versionName=} ;;
             flags=\[*) pkg_flags=$field ;;
             privateFlags=\[*) pkg_pflags=$field ;;
@@ -101,12 +103,12 @@ apk_manifest() {
 }
 # The final record distinguishes a complete package list from a truncated one.
 has_apk_set() {
-    local dir="$1" manifest="$2" line name file bytes base=0 count=0 ended=0 seen='|'
-    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$manifest" ] && [ -s "$manifest" ] || return 1
+    local dir="$1" manifest="$2" line name file bytes base=0 count=0 ended=0 version=0 seen='|'
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$manifest" ] && [ ! -L "$manifest" ] && [ -s "$manifest" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
         [ "$ended" = 0 ] || return 1
         case "$line" in
-            version:?*) [ "$count" = 0 ] || return 1; continue ;;
+            version:?*) [ "$count" = 0 ] && [ "$version" = 0 ] || return 1; version=1; continue ;;
             size:*:/*.apk)
                 bytes=${line#size:}; bytes=${bytes%%:*}
                 name=${line##*/} ;;
@@ -126,9 +128,15 @@ has_apk_set() {
     set -- "$dir"/*.apk
     [ "$#" = "$count" ]
 }
+has_component_xml() {
+    local file
+    for file in "$1/system/etc/permissions/privapp-permissions-coogle-$2.xml" \
+        "$1/system/etc/sysconfig/coogle-$2.xml"; do
+        [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || return 1
+    done
+}
 has_auto_payload() {
-    [ -s "$1/system/etc/permissions/privapp-permissions-coogle-auto.xml" ] &&
-        [ -s "$1/system/etc/sysconfig/coogle-auto.xml" ] &&
+    has_component_xml "$1" auto &&
         has_apk_set "$1/system/priv-app/AndroidAuto" "$2"
 }
 # Pairs of staged and final paths. Old values remain recoverable until all
@@ -194,9 +202,9 @@ caption_matches() {
         [ -n "$asi" ] && [ -n "$pcs" ] && [ "$asi:$pcs" = "$expected" ]
 }
 has_caption_payload() {
-    [ -s "${2%/*}/caption-proof" ] &&
-        [ -s "$1/system/etc/permissions/privapp-permissions-coogle-caption.xml" ] &&
-        [ -s "$1/system/etc/sysconfig/coogle-caption.xml" ] &&
+    local proof="${2%/*}/caption-proof"
+    [ -f "$proof" ] && [ ! -L "$proof" ] && [ -s "$proof" ] &&
+        has_component_xml "$1" caption &&
         has_apk_set "$1/system/priv-app/AndroidSystemIntelligence" "$2" &&
         has_apk_set "$1/system/priv-app/PrivateComputeServices" "$3"
 }
@@ -293,7 +301,9 @@ apply_features() {
         system/etc/permissions/privapp-permissions-coogle-caption.xml \
         system/etc/sysconfig/coogle-caption.xml
     select_group "$caption" "$@" || return 1
-    if [ "$caption" = 1 ] && ! has_caption_payload "$MODDIR" "$MODDIR/asi-staged-info" "$MODDIR/pcs-staged-info"; then
+    if [ "$caption" = 1 ] &&
+       { ! has_caption_payload "$MODDIR" "$MODDIR/asi-staged-info" "$MODDIR/pcs-staged-info" ||
+         ! caption_matches "$MODDIR/system/priv-app" "$(cat "$MODDIR/caption-proof" 2>/dev/null)"; }; then
         caption=0
         select_group 0 "$@" || return 1
     fi

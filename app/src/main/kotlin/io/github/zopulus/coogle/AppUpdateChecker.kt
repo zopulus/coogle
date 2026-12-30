@@ -80,13 +80,13 @@ internal object AppUpdateChecker {
         remoteTag: String,
         remoteIsPrerelease: Boolean,
     ): Boolean {
-        if (remoteIsPrerelease) return false
+        if (remoteIsPrerelease || '-' in remoteTag.substringBefore('+')) return false
         val curSemver = parseSemver(currentVersion.trim()) ?: return false
         val remSemver = parseSemver(remoteTag.trim()) ?: return false
         for (i in 0..2) {
             if (remSemver[i] != curSemver[i]) return remSemver[i] > curSemver[i]
         }
-        return false
+        return '-' in currentVersion.substringBefore('+')
     }
 
     private fun JSONObject.optCleanString(key: String, fallback: String = ""): String =
