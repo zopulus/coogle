@@ -109,7 +109,7 @@ final class CompanionInstaller {
                 + "fi; fi; done; "
                 + statusCommand();
     }
-    // Reading state may retry an inconclusive boot check. Saving switches never waits for dumpsys.
+    // Only a successful recheck can confirm stale component failures. Saves never wait for dumpsys.
     private static String statusCommand() {
         return """
                 d=%s
@@ -125,20 +125,6 @@ final class CompanionInstaller {
                 caption_ok=1
                 [ "$r" -lt 15 ] || [ -s "$d/auto-staged-info" ] || auto_ok=0
                 [ -s "$d/caption-proof" ] || caption_ok=0
-                runtime_status() {
-                    auto_state=off
-                    caption_state=off
-                    if [ "$r" -ge 15 ] && grep -qx auto=1 "$d/$config"; then
-                        auto_state=$(cat "$d/auto-status" 2>/dev/null)
-                    fi
-                    if grep -qx caption=1 "$d/$config"; then
-                        caption_state=$(cat "$d/caption-status" 2>/dev/null)
-                    fi
-                    case "$auto_state:$caption_state" in
-                        ready:ready|off:ready|ready:off|off:off) return 0 ;;
-                        *) return 1 ;;
-                    esac
-                }
                 if [ ! -f "$d/module.prop" ]; then echo MISSING
                 elif [ -f %s/disable ] || [ -f %s/remove ] || [ -f "$d/disable" ] ||
                      [ -f "$d/remove" ] || [ -f "$d/component-error" ] || [ -f "$d/skip_mount" ]; then echo DISABLED
@@ -156,15 +142,29 @@ final class CompanionInstaller {
                     else
                         config=applied-features.conf
                         health=READY
-                        if [ "$recheck" = 1 ] && [ "$r" -ge 15 ] && grep -Eq '^(auto|caption)=1$' "$d/$config"; then
-                            /system/bin/sh "$d/status.sh" >/dev/null 2>&1 || health=UNVERIFIED
+                        check_auto=0
+                        check_caption=0
+                        if [ "$r" -ge 15 ] && grep -qx auto=1 "$d/$config"; then check_auto=1; fi
+                        if grep -qx caption=1 "$d/$config"; then check_caption=1; fi
+                        if [ "$recheck" = 1 ] && [ "$r" -ge 15 ] &&
+                           { [ "$check_auto" = 1 ] || [ "$check_caption" = 1 ]; } &&
+                           ! /system/bin/sh "$d/status.sh" >/dev/null 2>&1; then
+                            health=UNVERIFIED
+                        else
+                            if [ "$check_auto" = 1 ]; then
+                                case "$(cat "$d/auto-status" 2>/dev/null)" in
+                                    ready) ;; failed) auto_ok=0 ;; *) health=UNVERIFIED ;;
+                                esac
+                            fi
+                            if [ "$check_caption" = 1 ]; then
+                                case "$(cat "$d/caption-status" 2>/dev/null)" in
+                                    ready) ;; failed) caption_ok=0 ;; *) health=UNVERIFIED ;;
+                                esac
+                            fi
                         fi
-                        runtime_status || health=UNVERIFIED
-                        [ "$auto_state" != failed ] || auto_ok=0
-                        [ "$caption_state" != failed ] || caption_ok=0
                         if [ "$requested" != "$applied" ] ||
-                           { [ "$auto_ok" = 0 ] && [ "$auto_state" != off ]; } ||
-                           { [ "$caption_ok" = 0 ] && [ "$caption_state" != off ]; }; then echo MISMATCH
+                           { [ "$check_auto" = 1 ] && [ "$auto_ok" = 0 ]; } ||
+                           { [ "$check_caption" = 1 ] && [ "$caption_ok" = 0 ]; }; then echo MISMATCH
                         elif [ "$health" != READY ]; then echo "$health"
                         elif grep -qx hey=1 "$d/$config" &&
                              grep -Eq '^(label-failed|io-failed|unsupported|missing|inherited-overlay)$' "$d/audio-state" 2>/dev/null; then echo AUDIO_WARNING

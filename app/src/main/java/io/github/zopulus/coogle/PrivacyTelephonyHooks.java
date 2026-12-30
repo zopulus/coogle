@@ -76,6 +76,7 @@ final class PrivacyTelephonyHooks {
                         Object[] args = chain.getArgs().toArray();
                         args[1] = PrivacyTargets.wrap(callback, args[1], (method, values) -> {
                             if ("onCellInfo".equals(method) && FeatureConfig.enabled(FeaturePolicy.PRIVACY_NETWORK)
+                                    && values[0] instanceof List<?> cells && !cells.isEmpty()
                                     && !isEmergency()) values[0] = Collections.emptyList();
                             return true;
                         });
@@ -174,9 +175,12 @@ final class PrivacyTelephonyHooks {
         if (method.getReturnType().isPrimitive() ||
                 (redacted != null && !method.getReturnType().isInstance(redacted))) return;
         hooks.install(method, chain -> {
-            // Preserve permission denials and OEM null contracts.
+            // Preserve permission denials and skip identity and emergency queries for empty replies.
             Object result = chain.proceed();
-            return result != null && shouldBlock(feature, chain.getThisObject(), field,
+            if (result == null || result instanceof List<?> list && list.isEmpty()
+                    || result instanceof String text && text.isEmpty()
+                    || result instanceof String[] items && items.length == 0) return result;
+            return shouldBlock(feature, chain.getThisObject(), field,
                     index < 0 ? null : chain.getArg(index)) ? redacted : result;
         });
     }

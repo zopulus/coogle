@@ -20,11 +20,12 @@ final class SettingsConnection {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final ScopeRequests scopes = new ScopeRequests(main, SettingsConnection::lateGrant);
 
-    private static void lateGrant(XposedService source) {
+    // An old callback is only a signal to re-read the current service, never proof of a grant.
+    private static void lateGrant() {
         main.post(() -> {
             synchronized (SettingsConnection.class) {
                 MainActivity target = activity.get();
-                if (source == service && target != null && !target.isDestroyed()) target.refreshScopes();
+                if (service != null && target != null && !target.isDestroyed()) target.refreshScopes();
             }
         });
     }
@@ -35,6 +36,7 @@ final class SettingsConnection {
 
     static synchronized void connect(MainActivity value) {
         if (!registered) {
+            scopes.restore(value);
             registered = true;
             XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
                 @Override public void onServiceBind(XposedService value) { update(value); }
@@ -48,7 +50,7 @@ final class SettingsConnection {
         if (pendingResult != null && pendingResult.source() == service) {
             PendingScopeResult result = pendingResult;
             pendingResult = null;
-            value.onScopeResult(result.feature(), result.result().error(), result.result().granted(), result.result().rebootRequired());
+            deliver(value, result.feature(), result.result());
         }
     }
 
@@ -106,9 +108,13 @@ final class SettingsConnection {
                     return;
                 }
                 target.onScopePending(false);
-                target.onScopeResult(feature, result.error(), result.granted(), result.rebootRequired());
+                deliver(target, feature, result);
             }
         });
+    }
+
+    private static void deliver(MainActivity target, String feature, ScopeRequests.Result result) {
+        target.onScopeResult(feature, result.error(), result.granted(), scopes.finishDelivery(result.granted()));
     }
 
     static synchronized void detach(MainActivity value) {

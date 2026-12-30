@@ -155,8 +155,11 @@ class MainActivity : ComponentActivity() {
                 if (!isDestroyed && request == scopeRead && source === SettingsConnection.currentService() &&
                     state.connected == true) {
                     state = state.copy(grantedScopes = granted, scopeReadFailed = granted == null)
-                    if (granted != null && SettingsConnection.confirmLateGrants(granted))
-                        showShortToast(getString(R.string.toast_system_reboot_needed))
+                    if (granted != null && activeInstance.get() === this &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        SettingsConnection.confirmLateGrants(granted)) {
+                        showShortToast(getString(R.string.scope_partial_reboot))
+                    }
                 }
             }
         }
