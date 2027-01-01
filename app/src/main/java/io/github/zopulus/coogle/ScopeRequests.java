@@ -24,6 +24,8 @@ final class ScopeRequests {
     private List<String> inFlight = List.of();
     // A grant can arrive after the UI times out. Confirm it on the next scope read.
     private final Set<String> pendingReboot = new LinkedHashSet<>();
+    // Reserve only in memory while a save is pending. A fresh process retries unacknowledged grants.
+    private final Set<String> reserved = new LinkedHashSet<>();
 
     private SharedPreferences journal;
     private int boot;
@@ -80,22 +82,32 @@ final class ScopeRequests {
         this.refreshAfterTimeout = refreshAfterTimeout;
     }
 
-    synchronized boolean confirmLateGrants(Set<String> granted) {
-        return consume(granted, false);
+    synchronized Set<String> confirmLateGrants(Set<String> granted) {
+        return reserve(granted, false);
     }
 
-    synchronized boolean finishDelivery(Set<String> granted) {
-        boolean reboot = granted != null && consume(granted, true);
+    synchronized Set<String> finishDelivery(Set<String> granted) {
+        var due = reserve(granted, true);
         inFlight = List.of();
-        return reboot;
+        return due;
     }
 
-    private boolean consume(Set<String> granted, boolean current) {
-        return pendingReboot.removeIf(pkg -> {
-            if (!granted.contains(pkg) || inFlight.contains(pkg) != current) return false;
-            if (journal != null) journal.edit().remove(pkg).apply();
-            return true;
-        });
+    private Set<String> reserve(Set<String> granted, boolean current) {
+        if (granted == null || pendingReboot.isEmpty()) return Set.of();
+        var due = new LinkedHashSet<>(pendingReboot);
+        due.removeIf(pkg -> !granted.contains(pkg) || inFlight.contains(pkg) != current || reserved.contains(pkg));
+        reserved.addAll(due);
+        return due;
+    }
+
+    synchronized void finishReminder(Set<String> due, boolean submitted) {
+        reserved.removeAll(due);
+        if (!submitted || due.isEmpty()) return;
+        pendingReboot.removeAll(due);
+        if (journal == null) return;
+        var edit = journal.edit();
+        for (String pkg : due) edit.remove(pkg);
+        edit.apply();
     }
 
     private synchronized boolean active(long token) { return token == generation && timeout != null; }

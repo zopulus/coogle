@@ -4,6 +4,7 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import android.os.Handler;
 import android.os.Looper;
@@ -30,7 +31,11 @@ final class SettingsConnection {
         });
     }
 
-    static boolean confirmLateGrants(java.util.Set<String> granted) {
+    static void finishReminder(Set<String> due, boolean submitted) {
+        scopes.finishReminder(due, submitted);
+    }
+
+    static Set<String> confirmLateGrants(Set<String> granted) {
         return scopes.confirmLateGrants(granted);
     }
 
@@ -88,9 +93,9 @@ final class SettingsConnection {
 
     static synchronized XposedService currentService() { return service; }
 
-    static java.util.Set<String> grantedScopes(XposedService source) {
+    static Set<String> grantedScopes(XposedService source) {
         try {
-            return java.util.Set.copyOf(source.getScope());
+            return Set.copyOf(source.getScope());
         } catch (RuntimeException failure) {
             return null;
         }

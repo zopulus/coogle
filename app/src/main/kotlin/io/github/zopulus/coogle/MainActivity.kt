@@ -105,15 +105,6 @@ class MainActivity : ComponentActivity() {
         if (autoCheck && !autoCheckedUpdateThisProcess && sinceUpdate !in 0L until UPDATE_INTERVAL_MS) {
             main.postDelayed(autoUpdateCheck, 1_600)
         }
-        if (pendingUiEvents.isNotEmpty()) {
-            main.post {
-                if (!isDestroyed && activeInstance.get() === this) {
-                    while (pendingUiEvents.isNotEmpty()) {
-                        pendingUiEvents.removeFirst().invoke(this)
-                    }
-                }
-            }
-        }
         setContent {
             CoogleScreen(effectiveState(), uiStyle, ::changeSetting, ::grantMissingScopes,
                 ::openAssistant, ::changeIconVisibility,
@@ -137,6 +128,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Returning from another settings instance does not call onCreate again.
+        if (activeInstance.get() !== this) {
+            activeInstance = WeakReference(this)
+            SettingsConnection.connect(this)
+        }
+        if (pendingUiEvents.isNotEmpty()) {
+            main.post {
+                if (!isDestroyed && activeInstance.get() === this) {
+                    while (pendingUiEvents.isNotEmpty()) {
+                        pendingUiEvents.removeFirst().invoke(this)
+                    }
+                }
+            }
+        }
         state = state.copy(assistant = AssistantSelection.summary(this), iconHidden = iconHidden())
         if (state.readFailed) {
             onFrameworkChanged(SettingsConnection.currentService())
@@ -155,10 +160,8 @@ class MainActivity : ComponentActivity() {
                 if (!isDestroyed && request == scopeRead && source === SettingsConnection.currentService() &&
                     state.connected == true) {
                     state = state.copy(grantedScopes = granted, scopeReadFailed = granted == null)
-                    if (granted != null && activeInstance.get() === this &&
-                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-                        SettingsConnection.confirmLateGrants(granted)) {
-                        showShortToast(getString(R.string.scope_partial_reboot))
+                    if (granted != null && canShowReminder()) {
+                        showScopeReminder(SettingsConnection.confirmLateGrants(granted))
                     }
                 }
             }
@@ -256,21 +259,21 @@ class MainActivity : ComponentActivity() {
         if (!isDestroyed) state = state.copy(scopePending = pending)
     }
 
-    fun onScopeResult(key: String?, errorRes: Int?, granted: Set<String>?, rebootRequired: Boolean) {
-        if (isDestroyed) return
+    fun onScopeResult(key: String?, errorRes: Int?, granted: Set<String>?, due: Set<String>) {
+        if (isDestroyed) return SettingsConnection.finishReminder(due, false)
         if (granted != null) {
             scopeRead++
             state = state.copy(grantedScopes = granted, scopeReadFailed = false)
         } else refreshScopes()
         when {
             errorRes != null -> {
-                val message = getString(errorRes)
-                error(if (rebootRequired) message + "\n" + getString(R.string.scope_partial_reboot) else message)
+                error(getString(errorRes))
+                showScopeReminder(due)
             }
-            key == null -> showShortToast(getString(
-                if (rebootRequired) R.string.toast_system_reboot_needed else R.string.toast_scopes_granted
-            ))
-            effectiveState().canChangeFeature(key, true) -> saveSetting(key, true, rebootRequired)
+            key == null && due.isEmpty() -> showShortToast(getString(R.string.toast_scopes_granted))
+            key == null -> showScopeReminder(due)
+            effectiveState().canChangeFeature(key, true) -> saveSetting(key, true, due)
+            else -> showScopeReminder(due)
         }
         while (!state.scopePending && queuedEnables.isNotEmpty()) {
             val next = queuedEnables.first()
@@ -279,9 +282,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun saveSetting(key: String, enabled: Boolean, rebootRequired: Boolean = false) {
-        val settings = preferences ?: return
-        if (key in pendingChanges) return
+    private fun canShowReminder() = activeInstance.get() === this && !isDestroyed &&
+        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+    private fun showScopeReminder(due: Set<String>, message: Int = R.string.scope_partial_reboot) {
+        if (due.isEmpty()) return
+        val visible = canShowReminder()
+        // Ordinary status toasts cancel one another. Keep the reboot notice independent.
+        if (visible) Toast.makeText(this, getString(message), Toast.LENGTH_LONG).show()
+        SettingsConnection.finishReminder(due, visible)
+    }
+
+    private fun saveSetting(key: String, enabled: Boolean, due: Set<String> = emptySet()) {
+        val settings = preferences ?: return showScopeReminder(due)
+        if (key in pendingChanges) return showScopeReminder(due)
         val appContext = applicationContext
         pendingChanges += key to enabled
         val executor = if (FeaturePolicy.requiresCompanion(key) || key == FeaturePolicy.WALLET) worker else settingsWorker
@@ -300,13 +314,24 @@ class MainActivity : ComponentActivity() {
             }
             mainHandler.post {
                 pendingChanges -= key
+                // Never leave a reservation in the bounded queue of ordinary UI events.
+                if (due.isNotEmpty()) {
+                    val target = activeInstance.get()
+                    if (target == null) SettingsConnection.finishReminder(due, false)
+                    else target.showScopeReminder(due, when {
+                        result.isFailure -> R.string.scope_partial_reboot
+                        supportState == CompanionState.PENDING -> R.string.toast_companion_reboot_needed
+                        else -> R.string.toast_system_reboot_needed
+                    })
+                }
                 dispatchToActivity {
                     syncPreferences()
                     result.onSuccess {
                         if (supportState != null) confirmCompanion(supportState)
+                        if (due.isNotEmpty()) return@onSuccess
                         if (supportState == CompanionState.PENDING) {
                             showShortToast(getString(R.string.toast_companion_reboot_needed))
-                        } else if (FeaturePolicy.requiresReboot(key) || rebootRequired) {
+                        } else if (FeaturePolicy.requiresReboot(key)) {
                             showShortToast(getString(R.string.toast_system_reboot_needed))
                         } else {
                             val targets = FeatureScopes.reloadTargets(key)
