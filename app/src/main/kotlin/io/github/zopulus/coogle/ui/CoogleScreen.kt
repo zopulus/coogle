@@ -204,6 +204,7 @@ fun CoogleScreen(
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onPowerButton: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
@@ -255,6 +256,7 @@ fun CoogleScreen(
                                 onSetting = onSetting,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
+                                onPowerButton = onPowerButton,
                                 onIconVisibility = onIconVisibility,
                                 onCompanion = onCompanion,
                                 onInfo = onInfo,
@@ -271,6 +273,7 @@ fun CoogleScreen(
                                 onSetting = onSetting,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
+                                onPowerButton = onPowerButton,
                                 onIconVisibility = onIconVisibility,
                                 onCompanion = onCompanion,
                                 onInfo = onInfo,
@@ -345,6 +348,7 @@ private fun CouiCoogleApp(
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onPowerButton: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
@@ -401,6 +405,7 @@ private fun CouiCoogleApp(
                                 bottomBarPadding = bottomBarPadding,
                                 onGrantMissingScopes = onGrantMissingScopes,
                                 onAssistant = onAssistant,
+                                onPowerButton = onPowerButton,
                                 onCompanion = onCompanion,
                                 onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
                                 onRestart = onRestart,
@@ -569,6 +574,7 @@ private fun CouiHomeTab(
     bottomBarPadding: PaddingValues,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onPowerButton: () -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
     onRestart: () -> Unit,
@@ -650,6 +656,14 @@ private fun CouiHomeTab(
                                 summary = state.assistant ?: stringResource(R.string.assistant_loading),
                                 startAction = { CouiRowIcon(assistantIcon) },
                                 onClick = onAssistant,
+                            )
+                        }
+                        item {
+                            ArrowPreference(
+                                title = stringResource(R.string.pref_power_button_title),
+                                summary = stringResource(R.string.pref_power_button_summary),
+                                startAction = { CouiRowIcon(ControlIcons.ActionButton) },
+                                onClick = onPowerButton,
                             )
                         }
                         item {
@@ -788,6 +802,7 @@ private fun MaterialCoogleApp(
     onSetting: (String, Boolean) -> Unit,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onPowerButton: () -> Unit,
     onIconVisibility: (Boolean) -> Unit,
     onCompanion: () -> Unit,
     onInfo: (DialogKind) -> Unit,
@@ -864,6 +879,7 @@ private fun MaterialCoogleApp(
                         state = state,
                         onGrantMissingScopes = onGrantMissingScopes,
                         onAssistant = onAssistant,
+                        onPowerButton = onPowerButton,
                         onCompanion = onCompanion,
                         onCompanionInfo = { onInfo(DialogKind.COMPANION_INFO) },
                         onOpenFeatures = { openTab(MainTab.FEATURES) },
@@ -899,6 +915,7 @@ private fun MaterialHomeTab(
     state: CoogleState,
     onGrantMissingScopes: (List<String>) -> Unit,
     onAssistant: () -> Unit,
+    onPowerButton: () -> Unit,
     onCompanion: () -> Unit,
     onCompanionInfo: () -> Unit,
     onOpenFeatures: () -> Unit,
@@ -973,7 +990,7 @@ private fun MaterialHomeTab(
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             MaterialSettingRow(
                 index = 0,
-                count = 3,
+                count = 4,
                 icon = ControlIcons.RecordVoiceOver,
                 title = stringResource(R.string.pref_default_assistant_title),
                 summary = state.assistant ?: stringResource(R.string.assistant_loading),
@@ -981,15 +998,23 @@ private fun MaterialHomeTab(
             )
             MaterialSettingRow(
                 index = 1,
-                count = 3,
+                count = 4,
+                icon = ControlIcons.ActionButton,
+                title = stringResource(R.string.pref_power_button_title),
+                summary = stringResource(R.string.pref_power_button_summary),
+                onClick = onPowerButton,
+            )
+            MaterialSettingRow(
+                index = 2,
+                count = 4,
                 icon = ControlIcons.DashboardCustomize,
                 title = stringResource(R.string.home_features_overview_title),
                 summary = featuresSummary,
                 onClick = onOpenFeatures,
             )
             MaterialSettingRow(
-                index = 2,
-                count = 3,
+                index = 3,
+                count = 4,
                 icon = ControlIcons.OutlinedExtension,
                 title = stringResource(R.string.pref_companion_title),
                 summary = companionSummary,
