@@ -2,6 +2,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <queries>
+        <package android:name="com.google.android.projection.gearhead" />
         <package android:name="com.google.android.as" />
         <package android:name="com.google.android.as.oss" />
         <intent><action android:name="android.intent.action.ASSIST" /></intent>

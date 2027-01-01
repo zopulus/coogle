@@ -4,7 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.UserHandle
 import android.os.Binder
-import io.github.zopulus.coogle.CaptionPackages
+import io.github.zopulus.coogle.PrivilegedPackages
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -547,7 +547,7 @@ internal object LiveCaptionHooks {
     private fun trustedSystemApp(pm: PackageManager, app: ApplicationInfo?, name: String): Boolean =
         app != null && app.packageName == name && app.enabled &&
             app.flags and ApplicationInfo.FLAG_SYSTEM != 0 && isPrivilegedApp.invoke(app) == true &&
-            CaptionPackages.trusted(pm, name)
+            PrivilegedPackages.trusted(pm, name)
 
     // Unknown during early boot must neither grant privileges nor consume a retry.
     private fun packageState(userId: Int): Boolean? {
@@ -565,7 +565,7 @@ internal object LiveCaptionHooks {
             // Reuse the ASI application info from this lookup, even before first unlock.
             val service = pm.getServiceInfo(captionsService ?: return false, SERVICE_FLAGS)
             service.enabled && trustedSystemApp(pm, service.applicationInfo, ASI_PACKAGE) &&
-                trustedSystemApp(pm, pm.getApplicationInfo(CaptionPackages.PCS, 0), CaptionPackages.PCS)
+                trustedSystemApp(pm, pm.getApplicationInfo(PrivilegedPackages.PCS, 0), PrivilegedPackages.PCS)
         } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
             false
         } catch (_: Exception) {

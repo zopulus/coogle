@@ -46,9 +46,10 @@ final class CompanionInstaller {
         private final String id = java.util.UUID.randomUUID().toString();
         private boolean started;
         String apply(Context context, boolean hey, boolean auto, boolean stageAuto, boolean caption, boolean stageCaption) throws Exception {
-            String proof = stageCaption ? CaptionPackages.proof(context) : "";
+            String captionProof = stageCaption ? PrivilegedPackages.captionProof(context) : "";
+            String autoProof = stageAuto ? PrivilegedPackages.autoProof(context) : "";
             started = true;
-            String result = run("tx=" + id + "; " + controlCommand(hey, auto, stageAuto, caption, stageCaption, proof), 60);
+            String result = run("tx=" + id + "; " + controlCommand(hey, auto, autoProof, caption, captionProof), 60);
             String trimmed = result.trim();
             // Preparation errors are returned before either configuration is touched.
             if (trimmed.startsWith("AUTO_") || trimmed.startsWith("CAPTION_")) started = false;
@@ -65,8 +66,8 @@ final class CompanionInstaller {
                     + "rm -f \"$old\" || exit 1; done; exit 0", 20);
         }
     }
-    private static String controlCommand(boolean heyGoogle, boolean androidAuto, boolean stageAuto,
-                                         boolean liveCaption, boolean stageCaption, String proof) {
+    private static String controlCommand(boolean heyGoogle, boolean androidAuto, String autoProof,
+                                         boolean liveCaption, String captionProof) {
         String legacyConf = "hey=" + (heyGoogle ? "1" : "0") + "\\nauto=" + (androidAuto ? "1" : "0") + "\\n";
         String fullConf = legacyConf + "caption=" + (liveCaption ? "1" : "0") + "\\n";
         // Only the pending module will be mounted on the next boot. Stage there first
@@ -74,25 +75,28 @@ final class CompanionInstaller {
         String selectTarget = "t=" + DIR + "; if [ -f /data/adb/modules_update/coogle_companion/module.prop ]; then "
                 + "t=/data/adb/modules_update/coogle_companion; fi; ";
         StringBuilder stage = new StringBuilder();
-        if (stageAuto || stageCaption) {
+        if (!autoProof.isEmpty() || !captionProof.isEmpty()) {
             stage.append(selectTarget);
         }
-        if (stageCaption) {
+        if (!captionProof.isEmpty()) {
             stage.append("if [ -f \"$t/module.prop\" ] && { ! grep -q '^caption_proof_version=1$' \"$t/copy-caption.sh\" 2>/dev/null || ")
                     .append("[ \"$(sed -n 's/^payloadRevision=//p' \"$t/module.prop\")\" -lt ")
                     .append(CAPTION_PAYLOAD_REVISION).append(" ] 2>/dev/null; }; then ")
                     .append("echo CAPTION_UPDATE_REQUIRED; exit 0; fi; ");
         }
-        if (stageAuto) {
-            stage.append("if [ -f \"$t/copy-auto.sh\" ] && grep -q '^controlVersion=1$' \"$t/module.prop\"; then ")
-                    .append("( . \"$t/copy-auto.sh\" && prepare_android_auto \"$t\" 1 ); case $? in ")
+        if (!autoProof.isEmpty()) {
+            stage.append("if [ -f \"$t/module.prop\" ]; then ")
+                    .append("r=$(sed -n 's/^payloadRevision=//p' \"$t/module.prop\"); ")
+                    .append("if ! [ \"$r\" -ge 18 ] 2>/dev/null || ! grep -qx controlVersion=1 \"$t/module.prop\" || ")
+                    .append("! [ -f \"$t/copy-auto.sh\" ] || ! grep -qx 'auto_proof_version=1' \"$t/copy-auto.sh\"; ")
+                    .append("then echo AUTO_UPDATE_REQUIRED; exit 0; fi; ")
+                    .append("( . \"$t/copy-auto.sh\" && prepare_android_auto \"$t\" 1 '" + autoProof + "' ); case $? in ")
                     .append("0) ;; 2) echo AUTO_NOT_INSTALLED; exit 0;; 3) echo AUTO_QUERY_FAILED; exit 0;; ")
-                    .append("*) if [ \"$(sed -n 's/^payloadRevision=//p' \"$t/module.prop\")\" -lt 10 ] 2>/dev/null; then echo AUTO_UPDATE_REQUIRED; ")
-                    .append("else echo AUTO_STAGE_FAILED; fi; exit 0;; esac; fi; ");
+                    .append("*) echo AUTO_STAGE_FAILED; exit 0;; esac; fi; ");
         }
-        if (stageCaption) {
+        if (!captionProof.isEmpty()) {
             stage.append("if [ -f \"$t/copy-caption.sh\" ] && grep -q '^controlVersion=1$' \"$t/module.prop\"; then ")
-                    .append("( . \"$t/copy-caption.sh\" && prepare_live_caption \"$t\" 1 '" + proof + "' ); case $? in ")
+                    .append("( . \"$t/copy-caption.sh\" && prepare_live_caption \"$t\" 1 '" + captionProof + "' ); case $? in ")
                     .append("0) ;; 2) echo CAPTION_ASI_MISSING; exit 0;; 3) echo CAPTION_QUERY_FAILED; exit 0;; ")
                     .append("4) echo CAPTION_PCS_MISSING; exit 0;; *) echo CAPTION_STAGE_FAILED; exit 0;; esac; fi; ");
         }
@@ -124,6 +128,7 @@ final class CompanionInstaller {
                 auto_ok=1
                 caption_ok=1
                 [ "$r" -lt 15 ] || [ -s "$d/auto-staged-info" ] || auto_ok=0
+                [ "$r" -lt 18 ] || [ -s "$d/auto-proof" ] || auto_ok=0
                 [ -s "$d/caption-proof" ] || caption_ok=0
                 if [ ! -f "$d/module.prop" ]; then echo MISSING
                 elif [ -f %s/disable ] || [ -f %s/remove ] || [ -f "$d/disable" ] ||
@@ -138,7 +143,10 @@ final class CompanionInstaller {
                     requested=$(cat "$d/features.conf" 2>/dev/null)
                     applied=$(cat "$d/applied-features.conf" 2>/dev/null)
                     if [ "$(cat "$d/applied-boot-id" 2>/dev/null)" != "$b" ]; then echo PENDING
-                    elif [ "$requested" != "$applied" ] && [ "$requested" != "$(cat "$d/boot-request.conf" 2>/dev/null)" ]; then echo PENDING
+                    elif [ "$requested" != "$applied" ] &&
+                         { [ "$requested" != "$(cat "$d/boot-request.conf" 2>/dev/null)" ] ||
+                           { [ -f "$d/auto-pending" ] && grep -qx auto=1 "$d/features.conf"; } ||
+                           { [ -f "$d/caption-pending" ] && grep -qx caption=1 "$d/features.conf"; }; }; then echo PENDING
                     else
                         config=applied-features.conf
                         health=READY
@@ -192,9 +200,9 @@ final class CompanionInstaller {
             default -> throw new UserException(R.string.err_companion_status);
         };
     }
-    static String installAndSetFeatures(Context context, boolean heyGoogle, boolean androidAuto, boolean stageAuto,
-                                        boolean liveCaption, boolean stageCaption, String proof, boolean install) throws Exception {
-        String command = controlCommand(heyGoogle, androidAuto, stageAuto, liveCaption, stageCaption, proof);
+    static String installAndSetFeatures(Context context, boolean heyGoogle, boolean androidAuto, String autoProof,
+                                        boolean liveCaption, String captionProof, boolean install) throws Exception {
+        String command = controlCommand(heyGoogle, androidAuto, autoProof, liveCaption, captionProof);
         if (!install) return state(run(command, 60));
         Path zip = context.getCacheDir().toPath().resolve("coogle-companion.zip");
         try {

@@ -5,6 +5,7 @@ APP_DIR="$MODPATH/system/priv-app/GoogleQuickSearchBox"
 apks=$(cmd package path "$PACKAGE" 2>/dev/null) || abort "Cannot query installed Google APKs"
 [ -n "$apks" ] || abort "Google app is not installed"
 . "$MODPATH/features.sh" || abort "Cannot load APK checks"
+trusted_privapp "$PACKAGE" || abort "Cannot verify Google app signer"
 apk_manifest > "$MODPATH/google-staged-info.tmp" <<EOF || abort "Cannot inspect Google APK sizes"
 $apks
 EOF
@@ -20,6 +21,7 @@ while IFS= read -r line; do
 done <<EOF
 $apks
 EOF
+verify_privapp_copy "$PACKAGE" "$apks" "$APP_DIR" || abort "Cannot verify Google app copy"
 has_apk_set "$APP_DIR" "$MODPATH/google-staged-info.tmp" &&
     chmod 0600 "$MODPATH/google-staged-info.tmp" &&
     mv -f "$MODPATH/google-staged-info.tmp" "$MODPATH/google-staged-info" ||

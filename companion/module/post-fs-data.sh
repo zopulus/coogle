@@ -11,7 +11,8 @@ abort_boot() {
     touch "$MODDIR/skip_mount" "$MODDIR/component-error"
 }
 trap abort_boot EXIT
-rm -f "$MODDIR/caption-status" "$MODDIR/auto-status" "$MODDIR/applied-boot-id" "$MODDIR/features.previous" || exit 1
+rm -f "$MODDIR/caption-status" "$MODDIR/auto-status" "$MODDIR/applied-boot-id" \
+    "$MODDIR/features.previous" "$MODDIR/auto-pending" "$MODDIR/caption-pending" || exit 1
 . "$MODDIR/features.sh" || exit 1
 . "$MODDIR/mount-google.sh" || exit 1
 load_features "$MODDIR/features.conf" || exit 1
@@ -40,7 +41,7 @@ save_features "$MODDIR/applied-features.conf" || exit 1
 if [ "$auto" = 0 ] && grep -qx 'auto=0' "$MODDIR/boot-request.conf" && [ -n "$MODDIR" ]; then
     rm -rf "$MODDIR/optional/system/priv-app/AndroidAuto"
     rm -f "$MODDIR/optional/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
-        "$MODDIR/optional/system/etc/sysconfig/coogle-auto.xml" "$MODDIR/auto-staged-info"
+        "$MODDIR/optional/system/etc/sysconfig/coogle-auto.xml" "$MODDIR/auto-staged-info" "$MODDIR/auto-proof"
 fi
 if [ "$caption" = 0 ] && grep -qx 'caption=0' "$MODDIR/boot-request.conf" && [ -n "$MODDIR" ]; then
     rm -rf "$MODDIR/optional/system/priv-app/AndroidSystemIntelligence" \

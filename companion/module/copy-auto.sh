@@ -1,63 +1,102 @@
 #!/system/bin/sh
 # Stages user-installed Android Auto as a privileged app with matching allowlist XML.
+auto_proof_version=1
 AUTO_PACKAGE=com.google.android.projection.gearhead
 
+# The app pins the signing lineage and sends hashes of all APKs. A standalone
+# installation can use PackageManager's signer or a previously verified set.
+verify_auto_copy() {
+    local dir="$1"
+    if [ -z "$proof" ]; then
+        verify_privapp_copy "$AUTO_PACKAGE" "$apks" "$dir" || return 1
+    fi
+    verified_auto=$(hash_apks "$dir"/*.apk) && [ -n "$verified_auto" ] || return 1
+    [ -z "$proof" ] || { [ "$verified_auto" = "$proof" ] && package_paths_match "$AUTO_PACKAGE" "$apks"; }
+}
+
+# A standalone upgrade must not leave an older, unverified group eligible for mounting.
+clear_staged_auto() {
+    [ "$require_installed" = 0 ] && [ "$live_root" = 0 ] || return 1
+    rm -rf "$target_root/system/priv-app/AndroidAuto" \
+        "$target_root/optional/system/priv-app/AndroidAuto" \
+        "$target_root/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
+        "$target_root/optional/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
+        "$target_root/system/etc/sysconfig/coogle-auto.xml" \
+        "$target_root/optional/system/etc/sysconfig/coogle-auto.xml" \
+        "$target_root/auto-staged-info" "$target_root/auto-proof"
+}
+
 prepare_android_auto() {
-    target_root=$1
-    require_installed=${2:-0}
-    [ -n "$target_root" ] || return 1
+    [ -n "$1" ] && [ "$1" != / ] || return 1
+    . "$1/features.sh" || return 1
+    stage_component auto stage_auto "$@"
+}
 
-    . "$target_root/features.sh" || return 1
-    apks=$(cmd package path "$AUTO_PACKAGE" 2>/dev/null) || apks=''
-    if [ -z "$apks" ]; then
-        # Confirm absence separately before treating a failed query as an uninstall.
-        packages=$(cmd package list packages "$AUTO_PACKAGE" 2>/dev/null) || return 3
-        [ -z "$packages" ] || return 3
-    fi
-    auto_ver='' auto_info=''
-    if [ -n "$apks" ]; then
-        read_pkg_dump "$AUTO_PACKAGE" || return 3
-        auto_ver=$pkg_ver
-        auto_info=$pkg_info
-    fi
-    case "$auto_ver" in ''|*-stub*)
+stage_auto() {
+    local verified_auto="" previous=0 rc
+    read_optional_package "$AUTO_PACKAGE" || return 3
+    if [ -z "$pkg_apks" ]; then
         [ "$require_installed" != 1 ] || return 2
-        rm -rf "$target_root/system/priv-app/AndroidAuto" \
-            "$target_root/optional/system/priv-app/AndroidAuto" \
-            "$target_root/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
-            "$target_root/optional/system/etc/permissions/privapp-permissions-coogle-auto.xml" \
-            "$target_root/system/etc/sysconfig/coogle-auto.xml" \
-            "$target_root/optional/system/etc/sysconfig/coogle-auto.xml" \
-            "$target_root/auto-staged-info"
-        return 0 ;;
-    esac
+        clear_staged_auto
+        return $?
+    fi
+    apks=$pkg_apks
+    auto_ver=$pkg_ver
+    auto_info=$pkg_info
 
+    if [ -z "$proof" ]; then
+        trusted_privapp "$AUTO_PACKAGE" || {
+            rc=$?
+            # Android may omit the signer when there are no verified web domains.
+            # Never use this fallback for an explicit signature mismatch.
+            [ "$rc" = 3 ] && [ "$require_installed" = 0 ] || return "$rc"
+            read_previous_proof auto || return 1
+            if [ -z "$proof" ]; then clear_staged_auto; return $?; fi
+            previous=1
+        }
+    fi
     manifest="$target_root/auto-staged-info"
     # Never replace a live mount. A damaged active copy needs a reinstall.
-    if [ "$target_root" = "/data/adb/modules/coogle_companion" ] &&
+    if [ "$live_root" = 1 ] &&
        [ -d "$target_root/system/priv-app/AndroidAuto" ]; then
-        has_auto_payload "$target_root" "$manifest"
+        has_auto_payload "$target_root" "$manifest" && auto_matches "$target_root" || return 1
+        # Play can update the data APKs while the verified system base stays mounted.
+        # Check the current set against the app's fresh proof without overwriting the base.
+        if [ -z "$proof" ]; then
+            verify_privapp_copy "$AUTO_PACKAGE" "$apks" "$target_root/system/priv-app/AndroidAuto"
+            return $?
+        fi
+        [ "$require_installed" = 1 ] || return 1
+        installed_apks_match "$apks" "$proof" && package_paths_match "$AUTO_PACKAGE" "$apks"
         return $?
     fi
     staged_sig=$(printf 'version:%s\n' "$auto_ver"; apk_manifest <<EOF
 $apks
 EOF
     ) || return 3
-    if [ "$(cat "$manifest" 2>/dev/null)" = "$staged_sig" ] &&
-       { has_auto_payload "$target_root" "$manifest" ||
-         has_auto_payload "$target_root/optional" "$manifest"; }; then
-        return 0
-    fi
     dest_base="$target_root/optional"
     # An update waiting for reboot can already have an active tree. Keep one copy.
     if [ -d "$target_root/system/priv-app/AndroidAuto" ]; then dest_base="$target_root"; fi
+    if [ "$(cat "$manifest" 2>/dev/null)" = "$staged_sig" ] &&
+       has_auto_payload "$dest_base" "$manifest" &&
+       { [ -z "$proof" ] || installed_apks_match "$apks" "$proof"; } &&
+       verify_auto_copy "$dest_base/system/priv-app/AndroidAuto" &&
+       auto_matches "$target_root" "$verified_auto"; then
+        return 0
+    fi
 
     stage="$target_root/.auto-stage"
-    [ ! -e "$stage" ] || return 1
+    reset_stage "$stage" || return 1
     mkdir -p "$stage/AndroidAuto" "$stage/permissions" "$stage/sysconfig" || { rm -rf "$stage"; return 1; }
 
-    copy_apk_list "$stage/AndroidAuto" "$apks" || {
+    copy_apk_list "$stage/AndroidAuto" "$apks" &&
+        verify_auto_copy "$stage/AndroidAuto" || {
         rm -rf "$stage"
+        # An updated optional package needs a fresh app check after a standalone upgrade.
+        if [ "$previous" = 1 ] && [ -n "$verified_auto" ] && [ "$verified_auto" != "$proof" ]; then
+            clear_staged_auto
+            return $?
+        fi
         return 1
     }
 
@@ -131,7 +170,8 @@ EOF
         chmod 0644 "$perm_file" "$sysconfig_file" || { rm -rf "$stage"; return 1; }
 
     printf '%s\n' "$staged_sig" > "$stage/info" &&
-        chmod 0600 "$stage/info" &&
+        printf '%s\n' "$verified_auto" > "$stage/proof" &&
+        chmod 0600 "$stage/info" "$stage/proof" &&
         has_apk_set "$stage/AndroidAuto" "$stage/info" || { rm -rf "$stage"; return 1; }
 
     # Publish the manifest last. Retain parked files until all moves succeed.
@@ -142,5 +182,5 @@ EOF
         chmod 0755 "$dest_base/system" "$dest_base/system/priv-app" "$dest_base/system/etc" \
             "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" || { rm -rf "$stage"; return 1; }
     publish_group "$stage" "$stage/AndroidAuto" "$app" \
-        "$perm_file" "$perm" "$sysconfig_file" "$sys" "$stage/info" "$manifest"
+        "$perm_file" "$perm" "$sysconfig_file" "$sys" "$stage/proof" "$target_root/auto-proof" "$stage/info" "$manifest"
 }

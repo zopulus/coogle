@@ -62,6 +62,20 @@ $pkg_info
 EOF
     [ -n "$pkg_ver" ]
 }
+# An empty result means absent or a stub. A failed lookup must not discard an installed group.
+read_optional_package() {
+    local pkg="$1" packages entry
+    pkg_apks=$(cmd package path "$pkg" 2>/dev/null) || pkg_apks=''
+    if [ -z "$pkg_apks" ]; then
+        packages=$(cmd package list packages "$pkg" 2>/dev/null) || return 1
+        for entry in $packages; do
+            [ "$entry" != "package:$pkg" ] || return 1
+        done
+        return 0
+    fi
+    read_pkg_dump "$pkg" || return 1
+    case "$pkg_ver" in *-stub*) pkg_apks='' ;; esac
+}
 copy_apk_list() {
     local dest_dir="$1" apk_list="$2" has_base=0 line apk base_name
     while IFS= read -r line; do
@@ -91,7 +105,43 @@ emit_requested_permissions() {
         /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/p
     }'
 }
-# Record source sizes once. Boots only need stat, not a full read of each APK.
+# PackageManager's current signer, checked only when staging privileged APKs.
+trusted_privapp() {
+    local report digest
+    report=$(cmd package get-app-links "$1" 2>/dev/null) || return 3
+    # Reject absent, ambiguous and multi-signer output. Do not depend on awk in the su PATH.
+    digest=$(printf '%s\n' "$report" |
+        sed -n 's/^[[:space:]]*Signatures:[[:space:]]*\[\([0-9A-Fa-f:]*\)\][[:space:]]*$/\1/p' |
+        tr -d ':' | tr A-F a-f)
+    if [ -z "$digest" ]; then
+        case "$report" in *Signatures:*) return 4 ;; *) return 3 ;; esac
+    fi
+    case "$1:$digest" in
+        com.google.android.googlequicksearchbox:7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053|\
+        com.google.android.googlequicksearchbox:f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83|\
+        com.google.android.projection.gearhead:1ca8dcc0bed3cbd872d2cb791200c0292ca9975768a82d676b8b424fb65b5295|\
+        com.google.android.projection.gearhead:fdb00c43dbde8b51cb312aa81d3b5fa17713adb94b28f598d77f8eb89daceedf) return 0 ;;
+        *) return 4 ;;
+    esac
+}
+
+package_paths_match() {
+    local current
+    current=$(cmd package path "$1" 2>/dev/null) && [ -n "$current" ] && [ "$current" = "$2" ]
+}
+verify_privapp_copy() {
+    local pkg="$1" paths="$2" dir="$3" line src
+    [ -n "$paths" ] || return 1
+    while IFS= read -r line; do
+        case "$line" in package:/*.apk) src=${line#package:} ;; *) return 1 ;; esac
+        cmp -s "$src" "$dir/${src##*/}" || return 1
+    done <<EOF
+$paths
+EOF
+    package_paths_match "$pkg" "$paths" && trusted_privapp "$pkg"
+}
+
+# Check the complete set and sizes before verifying the content digests.
 apk_manifest() {
     local line path bytes
     while IFS= read -r line; do
@@ -139,6 +189,55 @@ has_auto_payload() {
     has_component_xml "$1" auto &&
         has_apk_set "$1/system/priv-app/AndroidAuto" "$2"
 }
+# Both optional components share the installer lock. It is released even on process death.
+stage_component() {
+    local key="$1" prepare="$2" root="$3" installed=/data/adb/modules/coogle_companion
+    (
+        flock -n 9 || exit 1
+        # Both installers must protect the running module even through a path alias.
+        target_root=$(readlink -f "$root") && [ -n "$target_root" ] && [ "$target_root" != / ] || exit 1
+        live_root=0
+        if [ -d "$installed" ]; then
+            installed=$(readlink -f "$installed") || exit 1
+            if [ "$target_root" = "$installed" ]; then live_root=1; fi
+        fi
+        require_installed=${4:-0}
+        proof=${5:-}
+        "$prepare" || exit $?
+        # A repaired group can have the exact same requested flags as the failed boot.
+        if [ "$require_installed" = 1 ] && grep -qx "$key=1" "$target_root/boot-request.conf" 2>/dev/null &&
+           grep -qx "$key=0" "$target_root/applied-features.conf" 2>/dev/null; then
+            touch "$target_root/$key-pending" || exit 1
+        fi
+        exit 0
+    ) 9< "$root/features.sh"
+}
+
+# Missing proofs can be refreshed by the app. Do not discard files after an I/O error.
+read_previous_proof() {
+    local file="$installed/$1-proof"
+    proof=''
+    [ ! -L "$file" ] || return 1
+    [ -e "$file" ] || return 0
+    [ -f "$file" ] && proof=$(cat "$file")
+}
+
+# Only discard unfinished copies. Retain an interrupted publisher's undo files
+# until all replacements, including the final manifest, have been committed.
+reset_stage() {
+    local work="$1" saved
+    [ ! -L "$work" ] && [ ! -L "$work.recovery" ] || return 1
+    [ -e "$work" ] || return 0
+    [ -d "$work" ] || return 1
+    set -- "$work"/previous-*
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        mkdir -p "$work.recovery" &&
+            saved=$(mktemp -d "$work.recovery/undo.XXXXXX") &&
+            mv "$work" "$saved/files"
+    else
+        rm -rf "$work"
+    fi
+}
 # Pairs of staged and final paths. Old values remain recoverable until all
 # payloads and manifests have been published. Never discard a failed undo.
 publish_group() {
@@ -164,7 +263,7 @@ publish_group() {
         index=$((index+2))
     done
     if [ "$index" = "$total" ]; then
-        rm -rf "$work"
+        rm -rf "$work" "$work.recovery"
         return 0
     fi
     if [ -e "$old" ]; then mv "$old" "$dest" || failed=1; fi
@@ -184,22 +283,42 @@ publish_group() {
     [ "$failed" = 1 ] || rm -rf "$work"
     return 1
 }
-caption_hashes() {
-    local apk digest values=''
-    for apk in "$1"/*.apk; do
+hash_apks() {
+    local apk sums
+    [ "$#" -gt 0 ] || return 1
+    for apk in "$@"; do
         [ -f "$apk" ] && [ ! -L "$apk" ] || return 1
-        digest=$(sha256sum "$apk") || return 1
-        values="$values${digest%% *}
-"
     done
-    printf '%s' "$values" | LC_ALL=C sort | paste -sd, -
+    sums=$(sha256sum "$@") || return 1
+    printf '%s\n' "$sums" | cut -d ' ' -f 1 | LC_ALL=C sort | paste -sd, -
+}
+installed_apks_match() {
+    local paths="$1" expected="$2" line actual
+    [ -n "$expected" ] || return 1
+    set --
+    while IFS= read -r line; do
+        case "$line" in package:/*.apk) set -- "$@" "${line#package:}" ;; *) return 1 ;; esac
+    done <<EOF
+$paths
+EOF
+    actual=$(hash_apks "$@") && [ "$actual" = "$expected" ]
+}
+auto_matches() {
+    local expected actual="${2:-}"
+    [ -f "$1/auto-proof" ] && [ ! -L "$1/auto-proof" ] || return 1
+    expected=$(cat "$1/auto-proof") && [ -n "$expected" ] || return 1
+    if [ -z "$actual" ]; then
+        actual=$(hash_apks "$1/system/priv-app/AndroidAuto"/*.apk) || return 1
+    fi
+    [ "$actual" = "$expected" ]
 }
 caption_matches() {
     local expected="$2" asi pcs
     [ -n "$expected" ] || return 1
-    asi=$(caption_hashes "$1/AndroidSystemIntelligence") &&
-        pcs=$(caption_hashes "$1/PrivateComputeServices") &&
-        [ -n "$asi" ] && [ -n "$pcs" ] && [ "$asi:$pcs" = "$expected" ]
+    asi=$(hash_apks "$1/AndroidSystemIntelligence"/*.apk) &&
+        pcs=$(hash_apks "$1/PrivateComputeServices"/*.apk) &&
+        [ -n "$asi" ] && [ -n "$pcs" ] || return 2
+    [ "$asi:$pcs" = "$expected" ]
 }
 has_caption_payload() {
     local proof="${2%/*}/caption-proof"
@@ -292,7 +411,8 @@ apply_features() {
         system/etc/permissions/privapp-permissions-coogle-auto.xml \
         system/etc/sysconfig/coogle-auto.xml
     select_group "$auto" "$@" || return 1
-    if [ "$auto" = 1 ] && ! has_auto_payload "$MODDIR" "$MODDIR/auto-staged-info"; then
+    if [ "$auto" = 1 ] &&
+       { ! has_auto_payload "$MODDIR" "$MODDIR/auto-staged-info" || ! auto_matches "$MODDIR"; }; then
         auto=0
         select_group 0 "$@" || return 1
     fi

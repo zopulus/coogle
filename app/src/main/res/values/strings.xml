@@ -146,6 +146,7 @@
     <string name="err_root_unavailable">No working Root environment detected. Check whether KernelSU is running properly.</string>
     <string name="err_root_timeout">Operation timed out. Please try again.</string>
     <string name="err_android_auto_query">Could not read Android Auto package information. Wait for installation or updates to finish and try again.</string>
+    <string name="err_android_auto_signature">Unexpected Android Auto signature. System installation blocked. Install Android Auto from Google Play.</string>
     <string name="err_android_auto_stage">Could not copy or verify Android Auto files. Check free storage and reinstall the companion if needed.</string>
     <string name="err_android_auto_update">Update the companion and restart your device before enabling Android Auto.</string>
     <string name="err_live_caption_asi_not_installed">Install Android System Intelligence first.</string>

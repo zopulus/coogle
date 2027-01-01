@@ -65,31 +65,36 @@ public final class CompanionSettings {
         boolean hey = requested(settings, FeaturePolicy.HEY_GOOGLE);
         boolean auto = requested(settings, FeaturePolicy.ANDROID_AUTO);
         boolean caption = requested(settings, FeaturePolicy.LIVE_CAPTION);
-        String proof = "";
-        boolean missingCaption = false;
+        String captionProof = "";
+        String autoProof = "";
+        if (auto) {
+            try {
+                autoProof = PrivilegedPackages.autoProof(context);
+            } catch (UserException failure) {
+                if (failure.messageRes != R.string.err_android_auto_not_installed) throw failure;
+            }
+        }
         if (caption) {
             try {
-                proof = CaptionPackages.proof(context);
+                captionProof = PrivilegedPackages.captionProof(context);
             } catch (UserException failure) {
                 if (failure.messageRes != R.string.err_live_caption_asi_not_installed
                         && failure.messageRes != R.string.err_live_caption_pcs_not_installed) throw failure;
-                missingCaption = true;
             }
         }
         String state;
-        boolean stageAuto = auto, stageCaption = caption && !missingCaption;
         boolean install = true;
         while (true) {
             try {
-                state = CompanionInstaller.installAndSetFeatures(context, hey, auto, stageAuto,
-                        caption, stageCaption, proof, install);
+                state = CompanionInstaller.installAndSetFeatures(context, hey, auto, autoProof,
+                        caption, captionProof, install);
                 break;
             } catch (UserException failure) {
-                if (stageAuto && failure.messageRes == R.string.err_android_auto_not_installed) {
-                    stageAuto = false;
-                } else if (stageCaption && (failure.messageRes == R.string.err_live_caption_asi_not_installed
+                if (!autoProof.isEmpty() && failure.messageRes == R.string.err_android_auto_not_installed) {
+                    autoProof = "";
+                } else if (!captionProof.isEmpty() && (failure.messageRes == R.string.err_live_caption_asi_not_installed
                         || failure.messageRes == R.string.err_live_caption_pcs_not_installed)) {
-                    stageCaption = false;
+                    captionProof = "";
                 } else throw failure;
                 // The installer has already succeeded. Retry only the remaining staging work.
                 install = false;
@@ -98,7 +103,7 @@ public final class CompanionSettings {
         if (!installed(state) && !"DISABLED".equals(state))
             throw new UserException(R.string.err_companion_required);
         try {
-            syncPreferences(settings, hey, auto, caption, state, false, auto && !stageAuto, caption && !stageCaption);
+            syncPreferences(settings, hey, auto, caption, state, false, auto && autoProof.isEmpty(), caption && captionProof.isEmpty());
         } catch (UserException | RuntimeException failure) {
             // The module is already installed. Reconcile on the next foreground check.
             throw new UserException(R.string.err_companion_sync, failure);

@@ -121,7 +121,11 @@ else
     fi
     description="[$google_status$auto_status$caption_status | $enrollment]"
     # Only stable facts from this boot belong in the module manager.
-    if [ -f "$MODDIR/boot-request.conf" ] &&
+    if { [ -f "$MODDIR/auto-pending" ] && grep -qx auto=1 "$MODDIR/features.conf"; } ||
+       { [ -f "$MODDIR/caption-pending" ] && grep -qx caption=1 "$MODDIR/features.conf"; }; then
+        if [ "$is_zh" = 1 ]; then description="$description [组件已恢复，重启后生效]"
+        else description="$description [Components restored, restart required]"; fi
+    elif [ -f "$MODDIR/boot-request.conf" ] &&
        ! cmp -s "$MODDIR/boot-request.conf" "$MODDIR/applied-features.conf"; then
         if [ "$is_zh" = 1 ]; then description="$description [⚠️部分组件不完整，请重新安装]"
         else description="$description [⚠️Missing components, reinstall required]"; fi

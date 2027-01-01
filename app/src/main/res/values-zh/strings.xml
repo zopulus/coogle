@@ -146,6 +146,7 @@
     <string name="err_root_unavailable">未检测到可用的 Root 环境，请检查 KernelSU 是否正常运行。</string>
     <string name="err_root_timeout">操作超时，请重试。</string>
     <string name="err_android_auto_query">无法读取 Android Auto 的安装信息，请确认应用已完成安装或更新后重试。</string>
+    <string name="err_android_auto_signature">Android Auto 签名不匹配，已阻止固化。请从 Google Play 安装官方版本。</string>
     <string name="err_android_auto_stage">无法复制或校验 Android Auto 文件，请检查剩余存储空间，必要时重新安装附属模块。</string>
     <string name="err_android_auto_update">请更新附属模块并重启设备，再开启 Android Auto。</string>
     <string name="err_live_caption_asi_not_installed">请先安装 Android System Intelligence 应用。</string>

@@ -4,8 +4,8 @@ caption_proof_version=1
 ASI_PACKAGE=com.google.android.as
 PCS_PACKAGE=com.google.android.as.oss
 
-clean_parked_caption() {
-    target_root=$1
+clear_staged_caption() {
+    [ "$require_installed" = 0 ] && [ "$live_root" = 0 ] || return 1
     rm -rf "$target_root/system/priv-app/AndroidSystemIntelligence" \
         "$target_root/optional/system/priv-app/AndroidSystemIntelligence" \
         "$target_root/system/priv-app/PrivateComputeServices" \
@@ -19,64 +19,59 @@ clean_parked_caption() {
         "$target_root/caption-proof"
 }
 
-prepare_live_caption() {
-    target_root=$1
-    require_installed=${2:-0}
-    [ -n "$target_root" ] || return 1
+caption_paths_match() {
+    package_paths_match "$ASI_PACKAGE" "$asi_apks" && package_paths_match "$PCS_PACKAGE" "$pcs_apks"
+}
 
-    . "$target_root/features.sh" || return 1
-    local proof="${3:-}"
+installed_caption_matches() {
+    case "$proof" in ?*:?*) ;; *) return 1 ;; esac
+    installed_apks_match "$asi_apks" "${proof%%:*}" && installed_apks_match "$pcs_apks" "${proof#*:}"
+}
+
+prepare_live_caption() {
+    [ -n "$1" ] && [ "$1" != / ] || return 1
+    . "$1/features.sh" || return 1
+    stage_component caption stage_caption "$@"
+}
+
+stage_caption() {
+    local rc
     if [ "$require_installed" != 1 ]; then
         # Standalone upgrades may only reuse a previous app-verified APK set.
-        proof=$(cat /data/adb/modules/coogle_companion/caption-proof 2>/dev/null) || return 0
+        read_previous_proof caption || return 1
+        if [ -z "$proof" ]; then clear_staged_caption; return $?; fi
     fi
     [ -n "$proof" ] || return 1
 
-    asi_apks=$(cmd package path "$ASI_PACKAGE" 2>/dev/null) || asi_apks=''
-    if [ -z "$asi_apks" ]; then
-        packages=$(cmd package list packages "$ASI_PACKAGE" 2>/dev/null) || return 3
-        for entry in $packages; do
-            [ "$entry" != "package:$ASI_PACKAGE" ] || return 3
-        done
-    fi
-    asi_ver=''
-    if [ -n "$asi_apks" ]; then
-        read_pkg_dump "$ASI_PACKAGE" || return 3
-        asi_ver=$pkg_ver
-    fi
-    case "$asi_ver" in ''|*-stub*)
+    read_optional_package "$ASI_PACKAGE" || return 3
+    if [ -z "$pkg_apks" ]; then
         [ "$require_installed" != 1 ] || return 2
-        clean_parked_caption "$target_root"
-        return 0 ;;
-    esac
+        clear_staged_caption
+        return $?
+    fi
+    asi_apks=$pkg_apks
+    asi_ver=$pkg_ver
 
-    pcs_apks=$(cmd package path "$PCS_PACKAGE" 2>/dev/null) || pcs_apks=''
-    if [ -z "$pcs_apks" ]; then
-        packages=$(cmd package list packages "$PCS_PACKAGE" 2>/dev/null) || return 3
-        for entry in $packages; do
-            [ "$entry" != "package:$PCS_PACKAGE" ] || return 3
-        done
-    fi
-    pcs_ver=''
-    if [ -n "$pcs_apks" ]; then
-        read_pkg_dump "$PCS_PACKAGE" || return 3
-        pcs_ver=$pkg_ver
-    fi
-    case "$pcs_ver" in ''|*-stub*)
+    read_optional_package "$PCS_PACKAGE" || return 3
+    if [ -z "$pkg_apks" ]; then
         [ "$require_installed" != 1 ] || return 4
-        clean_parked_caption "$target_root"
-        return 0 ;;
-    esac
+        clear_staged_caption
+        return $?
+    fi
+    pcs_apks=$pkg_apks
+    pcs_ver=$pkg_ver
 
     asi_manifest="$target_root/asi-staged-info"
     pcs_manifest="$target_root/pcs-staged-info"
     # Never replace a live mount. A damaged active copy needs a reinstall.
-    if [ "$target_root" = "/data/adb/modules/coogle_companion" ] &&
+    if [ "$live_root" = 1 ] &&
        { [ -d "$target_root/system/priv-app/AndroidSystemIntelligence" ] ||
          [ -d "$target_root/system/priv-app/PrivateComputeServices" ]; }; then
+        # A Play update can differ from the verified system base. Check both independently.
         has_caption_payload "$target_root" "$asi_manifest" "$pcs_manifest" &&
-            caption_matches "$target_root/system/priv-app" "$proof"
-        return $?
+            caption_matches "$target_root/system/priv-app" "$(cat "$target_root/caption-proof")" &&
+            installed_caption_matches && caption_paths_match || return 1
+        return 0
     fi
 
     asi_sig=$(printf 'version:%s\n' "$asi_ver"; apk_manifest <<EOF
@@ -99,12 +94,13 @@ EOF
        [ "$(cat "$asi_manifest" 2>/dev/null)" = "$asi_sig" ] &&
        [ "$(cat "$pcs_manifest" 2>/dev/null)" = "$pcs_sig" ] &&
        has_caption_payload "$dest_base" "$asi_manifest" "$pcs_manifest" &&
-       caption_matches "$dest_base/system/priv-app" "$proof"; then
-        return 0
+       caption_matches "$dest_base/system/priv-app" "$proof" && installed_caption_matches; then
+        caption_paths_match
+        return $?
     fi
 
     stage="$target_root/.caption-stage"
-    [ ! -e "$stage" ] || return 1
+    reset_stage "$stage" || return 1
     mkdir -p "$stage/AndroidSystemIntelligence" "$stage/PrivateComputeServices" \
         "$stage/permissions" "$stage/sysconfig" || { rm -rf "$stage"; return 1; }
 
@@ -114,11 +110,14 @@ EOF
         return 1
     }
 
-    if ! caption_matches "$stage" "$proof"; then
+    caption_matches "$stage" "$proof" || {
+        rc=$?
         rm -rf "$stage"
-        [ "$require_installed" != 1 ] && return 0
-        return 1
-    fi
+        # A read error is not evidence of a stale package set.
+        [ "$rc" = 1 ] || return 1
+        clear_staged_caption
+        return $?
+    }
     printf '%s\n' "$proof" > "$stage/proof" && chmod 0600 "$stage/proof" ||
         { rm -rf "$stage"; return 1; }
 
@@ -219,6 +218,7 @@ EOF
     mkdir -p "$dest_base/system/priv-app" "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" &&
         chmod 0755 "$dest_base/system" "$dest_base/system/priv-app" "$dest_base/system/etc" \
             "$dest_base/system/etc/permissions" "$dest_base/system/etc/sysconfig" || { rm -rf "$stage"; return 1; }
+    caption_paths_match || { rm -rf "$stage"; return 1; }
     publish_group "$stage" \
         "$stage/AndroidSystemIntelligence" "$asi_app" \
         "$stage/PrivateComputeServices" "$pcs_app" \
