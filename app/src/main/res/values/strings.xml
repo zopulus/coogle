@@ -1,5 +1,5 @@
 <resources>
-    <string name="module_description">Make CN ColorOS more Google (ColorOS 17 only)</string>
+    <string name="module_description">Make CN ColorOS more Google (ColorOS 16/17)</string>
     <string name="app_subtitle">Make CN ColorOS more Google</string>
     <string name="lens_settings_title">Google Lens</string>
     <string name="tab_home">Home</string>

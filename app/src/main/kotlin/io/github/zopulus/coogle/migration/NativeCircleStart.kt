@@ -53,7 +53,9 @@ internal object NativeCircleStart {
         private val gestureNavigation = ModernReflect.findMethodExact(
             ModernReflect.findClass("com.oplus.systemui.navigationbar.utils.NavBarUtils", loader),
             "isGestureSideMode", emptyArray())
-        private val proxyService = ModernReflect.findClass("com.android.systemui.LauncherProxyService", loader)
+        // C17 moved LauncherProxyService out of the recents package; C16 still has it there.
+        private val proxyService = ModernReflect.findClassIfExists("com.android.systemui.LauncherProxyService", loader)
+            ?: ModernReflect.findClass("com.android.systemui.recents.LauncherProxyService", loader)
         private val dependencyClass = ModernReflect.findClass("com.android.systemui.Dependency", loader)
         private val dependency = ModernReflect.findField(dependencyClass, "sDependency")
         private val getDependency = ModernReflect.findMethodExact(dependencyClass, "getDependencyInner", arrayOf(Any::class.java))

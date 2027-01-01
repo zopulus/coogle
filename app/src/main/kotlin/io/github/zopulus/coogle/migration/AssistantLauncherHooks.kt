@@ -4,6 +4,7 @@ package io.github.zopulus.coogle.migration
 import android.annotation.SuppressLint
 import android.content.Context
 import android.database.ContentObserver
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -28,6 +29,30 @@ internal object AssistantLauncherHooks {
         if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return
         hookContextualSearchSystemFeature(LAUNCHER_PACKAGE, classLoader)
         hookLauncherAssistantAvailability(classLoader)
+        // C16 (Android 16) launchers still gate the corner assistant on the AOSP flag mask.
+        if (Build.VERSION.SDK_INT < 37) hookLauncherAssistantGestureFlags(classLoader)
+    }
+    private fun hookLauncherAssistantGestureFlags(classLoader: ClassLoader) {
+        val contractClass = XposedHelpers.findClassIfExists(
+            "com.android.systemui.shared.system.QuickStepContract",
+            classLoader,
+        ) ?: return
+        val key = "launcher:assistant-gesture-disabled:${contractClass.name}"
+        if (!installedHooks.add(key)) return
+        runCatching {
+            val method = XposedHelpers.findMethodExact(contractClass, "isAssistantGestureDisabled", arrayOf(java.lang.Long.TYPE))
+            XposedBridge.hookInterceptor(method) { chain ->
+                if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return@hookInterceptor chain.proceed()
+                var flags = (chain.getArg(0) as Long) and (128L or 1024L).inv()
+                if ((flags and 131072L) != 0L) flags = flags and 2L.inv()
+                (flags and (1L or 2L or 8L or 2048L)) != 0L ||
+                    ((flags and 4L) != 0L && (flags and 64L) == 0L)
+            }
+            log("Hooked C16 QuickStepContract#isAssistantGestureDisabled")
+        }.onFailure {
+            installedHooks.remove(key)
+            log("Failed to hook QuickStepContract#isAssistantGestureDisabled", it)
+        }
     }
     /** Assistant availability reporting. */
     @Volatile private var availabilityCallback: (() -> Unit)? = null

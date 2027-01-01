@@ -168,11 +168,12 @@ internal object ContextualSearchHooks {
             val binder = api.getService.invoke(null, "contextual_search") as? IBinder ?: return@runCatching false
             val service = api.asInterface.invoke(null, binder)
                 ?: return@runCatching false
-            // A null ContextualSearchConfig selects the framework's DEFAULT_CONFIG.
-            api.start.invoke(service, 1, null)
+            // Entrypoint 1 = ENTRYPOINT_LONG_PRESS_NAV_HANDLE. C17 adds a ContextualSearchConfig
+            // argument (null selects DEFAULT_CONFIG); C16 (Android 16) only takes the entrypoint.
+            if (api.usesConfigArg) api.start.invoke(service, 1, null) else api.start.invoke(service, 1)
             true
         }.onFailure {
-            log("Failed to trigger Circle to Search through the ColorOS 17 API", it)
+            log("Failed to trigger Circle to Search through the contextual search API", it)
         }.also {
             Binder.restoreCallingIdentity(token)
         }.getOrDefault(false)
@@ -182,12 +183,16 @@ internal object ContextualSearchHooks {
         val getService = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
         val asInterface = Class.forName("android.app.contextualsearch.IContextualSearchManager\$Stub")
             .getMethod("asInterface", IBinder::class.java)
-        val start = Class.forName("android.app.contextualsearch.IContextualSearchManager")
-            .getMethod(
-                "startContextualSearch",
-                Int::class.javaPrimitiveType,
-                Class.forName("android.app.contextualsearch.ContextualSearchConfig"),
-            )
+        private val configClass = runCatching {
+            Class.forName("android.app.contextualsearch.ContextualSearchConfig")
+        }.getOrNull()
+        val usesConfigArg = configClass != null
+        private val manager = Class.forName("android.app.contextualsearch.IContextualSearchManager")
+        val start = if (configClass != null) {
+            manager.getMethod("startContextualSearch", Int::class.javaPrimitiveType, configClass)
+        } else {
+            manager.getMethod("startContextualSearch", Int::class.javaPrimitiveType)
+        }
     }
 
     // A failed lazy initialization remains retryable when framework classes become available.

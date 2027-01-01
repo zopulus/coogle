@@ -5,6 +5,7 @@ import android.app.Application
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import io.github.libxposed.api.XposedInterface
 import io.github.zopulus.coogle.FeatureConfig
@@ -140,7 +141,13 @@ internal object AssistantSystemUiHooks {
                 runCatching {
                     val activityManager = XposedHelpers.findField(assistManagerClass, "mActivityManager")
                     require(ActivityManager::class.java.isAssignableFrom(activityManager.type))
-                    XposedBridge.hookAllInterceptors(assistManagerClass, "startAssist\$1") { chain ->
+                    // C17 compiles the body into startAssist$1; C16 keeps it in startAssist.
+                    val startAssistMethod = if (assistManagerClass.declaredMethods.any { it.name == "startAssist\$1" }) {
+                        "startAssist\$1"
+                    } else {
+                        "startAssist"
+                    }
+                    XposedBridge.hookAllInterceptors(assistManagerClass, startAssistMethod) { chain ->
                         val firstArg = chain.args.firstOrNull()
                         val enabled = isEnabledNativeInvocation(firstArg)
                         val frames = nativeAssistantRouteFrames.get()
@@ -272,6 +279,74 @@ internal object AssistantSystemUiHooks {
                 ?: return@forEach
             hookNativeCircleSystemUiBusiness(businessClass)
         }
+        XposedHelpers.findClassIfExists(
+            "com.oplus.systemui.navigationbar.ocrscreen.OplusOcrScreenServiceHandler",
+            classLoader,
+        )?.let(::hookNativeCircleOcrServiceHandler)
+        XposedHelpers.findClassIfExists(
+            "com.oplus.systemui.navigationbar.utils.NavBarUtils",
+            classLoader,
+        )?.let(::hookNativeCircleSideGestureBarHide)
+    }
+    /** C16 also drives Breeno OCR from the service handler; keep it from running alongside Circle to Search. */
+    private fun hookNativeCircleOcrServiceHandler(handlerClass: Class<*>) {
+        val key = "systemui:native-circle-ocr-handler:${handlerClass.name}"
+        if (!installedHooks.add(key)) return
+        fun suppress(chain: XposedInterface.Chain): Context? {
+            if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return null
+            val context = systemContext ?: findContext(chain.thisObject) ?: findSystemContext() ?: return null
+            return if (isGestureCircleToSearchEnabled(context) && NativeCircleStart.isGestureNavigation()) context else null
+        }
+        runCatching {
+            XposedBridge.atomic {
+                for (name in listOf("onPreLongPress", "handleLongPressAction")) {
+                    if (handlerClass.declaredMethods.none { it.name == name }) continue
+                    XposedBridge.hookAllInterceptors(handlerClass, name) { chain ->
+                        if (suppress(chain) == null) chain.proceed() else null
+                    }
+                }
+                if (handlerClass.declaredMethods.any { it.name == "onLongPressed" }) {
+                    XposedBridge.hookAllInterceptors(handlerClass, "onLongPressed") { chain ->
+                        val context = suppress(chain) ?: return@hookAllInterceptors chain.proceed()
+                        if (!VisibleCircleGestureHooks.isRegistered()) {
+                            val now = SystemClock.uptimeMillis()
+                            // The business callback may already have launched this press.
+                            if (now - lastOcrCircleTriggerUptimeMs >= 800L) {
+                                lastOcrCircleTriggerUptimeMs = now
+                                NativeCircleStart.afterRecents(context, {
+                                    FeatureConfig.enabled(FeaturePolicy.NAVIGATION) && isGestureCircleToSearchEnabled(context)
+                                }) { triggerCircleToSearchC17() }
+                            }
+                        }
+                        null
+                    }
+                }
+            }
+            log("Hooked C16 gesture-bar OCR handler: ${handlerClass.name}")
+        }.onFailure {
+            installedHooks.remove(key)
+            log("Failed to hook C16 gesture-bar OCR handler: ${handlerClass.name}", it)
+        }
+    }
+    /** With the gesture bar hidden, C16's SideGestureDetector ignores long presses; report it visible to the detector only. */
+    private fun hookNativeCircleSideGestureBarHide(navBarUtilsClass: Class<*>) {
+        val key = "systemui:native-circle-side-gesture-hide:${navBarUtilsClass.name}"
+        if (!installedHooks.add(key)) return
+        runCatching {
+            XposedBridge.hookAllInterceptors(navBarUtilsClass, "isSideGestureBarHide") { chain ->
+                if (!FeatureConfig.enabled(FeaturePolicy.NAVIGATION)) return@hookAllInterceptors chain.proceed()
+                val context = systemContext ?: findSystemContext() ?: return@hookAllInterceptors chain.proceed()
+                if (!isGestureCircleToSearchEnabled(context) || !NativeCircleStart.isGestureNavigation())
+                    return@hookAllInterceptors chain.proceed()
+                val frames = Throwable().stackTrace
+                val fromDetector = frames.take(8).any { it.className.contains("SideGestureDetector") }
+                if (fromDetector) false else chain.proceed()
+            }
+            log("Hooked C16 NavBarUtils#isSideGestureBarHide for SideGestureDetector")
+        }.onFailure {
+            installedHooks.remove(key)
+            log("Failed to hook NavBarUtils#isSideGestureBarHide", it)
+        }
     }
     private fun hookNativeCircleSystemUiBusiness(
         businessClass: Class<*>,
@@ -345,4 +420,5 @@ internal object AssistantSystemUiHooks {
 
     private val nativeAssistantRouteFrames = ThreadLocal<ArrayDeque<Boolean>>()
     private val quickEntryExpDepth = ThreadLocal<Int>()
+    @Volatile private var lastOcrCircleTriggerUptimeMs = 0L
 }
